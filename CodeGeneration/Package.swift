@@ -26,6 +26,14 @@ let package = Package(
         "templates/swiftsyntax/SwiftSyntaxDoccIndexTemplate.md"
       ]
     ),
+    .executableTarget(
+      name: "completion-expectations",
+      dependencies: [
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+        "SyntaxSupport",
+      ]
+    ),
     .target(
       name: "SyntaxSupport",
       dependencies: [
