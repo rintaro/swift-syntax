@@ -86,7 +86,10 @@ final class Grammar {
   private(set) var first: [SyntaxNodeKind: Set<Starter>] = [:]
   private(set) var nullable: Set<SyntaxNodeKind> = []
 
-  init(includeExperimental: Bool = false) {
+  /// - Parameter excluding: Node kinds that don't start a node of their base
+  ///   kind in the context the grammar is for, e.g. the kinds only valid in a
+  ///   matching pattern.
+  init(includeExperimental: Bool = false, excluding excludedKinds: Set<SyntaxNodeKind> = []) {
     var nodes: [SyntaxNodeKind: Node] = [:]
     var concreteKinds: [SyntaxNodeKind: [SyntaxNodeKind]] = [:]
     var kindsByName: [String: SyntaxNodeKind] = [:]
@@ -98,7 +101,7 @@ final class Grammar {
       let isInternal = "\(node.kind)".hasPrefix("_")
       if !node.kind.isBase, !foldedOnlyKinds.contains(node.kind), !contextOnlyKinds.contains(node.kind),
         !sequenceContinuationKinds.contains(node.kind), !recoveryOnlyKinds.contains(node.kind), !isInternal,
-        !wrapperOnlyKinds.contains(node.kind)
+        !wrapperOnlyKinds.contains(node.kind), !excludedKinds.contains(node.kind)
       {
         concreteKinds[node.base, default: []].append(node.kind)
       }

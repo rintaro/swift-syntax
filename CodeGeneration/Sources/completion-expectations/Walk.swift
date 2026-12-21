@@ -132,13 +132,22 @@ private let missingKinds: Set<SyntaxNodeKind> = [
 ]
 
 final class ExpectationWalker {
-  let grammar: Grammar
+  /// The grammar for the context of the position being walked.
+  private(set) var grammar: Grammar
+  /// The grammar in a matching pattern, where every kind applies.
+  private let matchingGrammar: Grammar
+  /// The grammar elsewhere, without the kinds only valid in a matching
+  /// pattern.
+  private let nonMatchingGrammar: Grammar
 
   init(grammar: Grammar) {
     self.grammar = grammar
+    self.matchingGrammar = grammar
+    self.nonMatchingGrammar = Grammar(excluding: matchingOnlyKinds)
   }
 
   func expectations(at boundary: Boundary) -> [Expectation] {
+    grammar = isInMatchingPattern(contextNode(boundary)) ? matchingGrammar : nonMatchingGrammar
     // A missing node at the position has to be written first: the nodes
     // containing it can't be extended or followed until it is.
     let missing = missingExpectations(boundary)
@@ -185,6 +194,56 @@ final class ExpectationWalker {
       + atNext.filter { next in
         !expectations.contains { $0.nodeKind == next.nodeKind && $0.nodeStart == next.nodeStart }
       }
+  }
+
+  // MARK: Context
+
+  /// The node whose context is the position's: the first missing token
+  /// between the tokens around the position, which is in the slot being
+  /// written, or the innermost node containing both tokens.
+  private func contextNode(_ boundary: Boundary) -> Syntax {
+    var token = boundary.previous?.nextToken(viewMode: .all) ?? boundary.next.root.firstToken(viewMode: .all)
+    while let current = token, current.id != boundary.next.id {
+      if current.presence == .missing {
+        return Syntax(current)
+      }
+      token = current.nextToken(viewMode: .all)
+    }
+    guard let previous = boundary.previous else {
+      return Syntax(boundary.next)
+    }
+    var ancestors: Set<SyntaxIdentifier> = []
+    var node: Syntax? = Syntax(previous)
+    while let current = node {
+      ancestors.insert(current.id)
+      node = current.parent
+    }
+    node = Syntax(boundary.next)
+    while let current = node, !ancestors.contains(current.id) {
+      node = current.parent
+    }
+    return node ?? Syntax(boundary.next)
+  }
+
+  /// Whether `node` is in a matching pattern.
+  private func isInMatchingPattern(_ node: Syntax) -> Bool {
+    var current = node
+    while let parent = current.parent, let kind = kind(of: parent) {
+      if contextBoundaryKinds.contains(kind) {
+        return false
+      }
+      if let slot = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id }) {
+        let name = "\(kind.syntaxType).\(slot.child.identifier.text)"
+        if matchingPatternSlots.contains(name) {
+          return true
+        }
+        if name == "ForStmtSyntax.pattern" {
+          return parent.as(ForStmtSyntax.self)?.caseKeyword != nil
+        }
+      }
+      current = parent
+    }
+    return false
   }
 
   // MARK: The slot at the next token
