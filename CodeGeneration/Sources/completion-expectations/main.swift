@@ -17,7 +17,7 @@
 
 import Foundation
 import SwiftParser
-import SwiftSyntax
+@_spi(RawSyntax) import SwiftSyntax
 
 /// The role of an identifier slot, which decides its contribution.
 let identifierRoles: [String: String] = [
@@ -42,6 +42,22 @@ func run() throws {
     }
     return
   }
+  // The tool reads layouts from SyntaxSupport and matches them against trees
+  // from the SwiftSyntax it links. Both have to describe the same grammar.
+  let declReference = Parser.parse(source: "x").statements.first!.item
+  let runtimeLayoutCount = declReference.raw.layoutView?.children.count ?? 0
+  let grammarLayoutCount = Grammar().nodes[.declReferenceExpr]?.layoutNode?.children.count ?? 0
+  guard runtimeLayoutCount == grammarLayoutCount else {
+    print(
+      """
+      error: the linked SwiftSyntax doesn't match the grammar in SyntaxSupport \
+      (DeclReferenceExprSyntax has \(runtimeLayoutCount) children instead of \(grammarLayoutCount)). \
+      Build with SWIFTCI_USE_LOCAL_DEPS=1 to use the local swift-syntax.
+      """
+    )
+    exit(1)
+  }
+
   let isOracle = arguments.count == 3 && arguments[1] == "--oracle"
   guard arguments.count == 2 || isOracle else {
     print("usage: completion-expectations [--oracle] <file.swift>")
