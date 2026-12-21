@@ -18,7 +18,7 @@
 import SyntaxSupport
 
 /// A spelling of a single token for `starter`.
-private func tokenSpelling(of starter: Starter) -> String? {
+func tokenSpelling(of starter: Starter) -> String? {
   switch starter {
   case .keyword(let name):
     return name
@@ -76,6 +76,9 @@ func joinTokens(_ tokens: [String]) -> String {
 
 final class WitnessGenerator {
   let grammar: Grammar
+  /// Witnesses are generated with all kinds: the oracle checks a witness in
+  /// the context of the position.
+  private let context: Context = .matchingPattern
   /// The shortest sentence of each node kind.
   private var shortest: [SyntaxNodeKind: [String]] = [:]
 
@@ -108,7 +111,7 @@ final class WitnessGenerator {
           changed = true
         }
       }
-      for (base, kinds) in grammar.concreteKinds {
+      for (base, kinds) in grammar.allConcreteKinds(in: context) {
         let candidates = kinds.compactMap { shortest[$0] }.filter { !$0.isEmpty }
         if let best = candidates.min(by: { $0.count < $1.count }),
           shortest[base] == nil || best.count < shortest[base]!.count
@@ -162,7 +165,7 @@ final class WitnessGenerator {
       return witness(for: starter, kind: kind)
     case .sequenceContinuation:
       // An operator, followed by an operand.
-      let operators = sequenceContinuationKinds.filter { grammar.first[$0, default: []].contains(starter) }
+      let operators = grammar.sequenceContinuationKinds.filter { grammar.first(of: $0, in: context).contains(starter) }
         .compactMap { witness(for: starter, kind: $0) }
       guard let op = operators.min(by: { $0.count < $1.count }), let operand = shortest[.expr] else {
         return nil
@@ -190,11 +193,11 @@ final class WitnessGenerator {
   }
 
   private func computeWitness(for starter: Starter, kind: SyntaxNodeKind, depth: Int) -> [String]? {
-    if let witness = conditionalCompilationWitness(for: starter, kind: kind) {
+    if let witness = grammar.annotatedWitness(for: starter, kind: kind) {
       return witness
     }
-    if let concrete = grammar.concreteKinds[kind] {
-      return concrete.filter { grammar.first[$0, default: []].contains(starter) }
+    if let concrete = grammar.concreteKinds(of: kind, in: context) {
+      return concrete.filter { grammar.first(of: $0, in: context).contains(starter) }
         .compactMap { witness(for: starter, kind: $0, depth: depth + 1) }
         .min(by: { $0.count < $1.count })
     }
@@ -202,7 +205,7 @@ final class WitnessGenerator {
       return nil
     }
     if let collection = node.collectionNode {
-      return collection.elementChoices.filter { grammar.first[$0, default: []].contains(starter) }
+      return collection.elementChoices.filter { grammar.first(of: $0, in: context).contains(starter) }
         .compactMap { witness(for: starter, kind: $0, depth: depth + 1) }
         .min(by: { $0.count < $1.count })
     }
@@ -216,11 +219,11 @@ final class WitnessGenerator {
   /// the starter from the first child that can produce it, followed by the
   /// shortest sentences of the required children after it.
   func witness(for starter: Starter, children: [Child], owner: SyntaxNodeKind, depth: Int = 0) -> [String]? {
-    if let witness = conditionalCompilationWitness(for: starter, kind: owner) {
+    if let witness = grammar.annotatedWitness(for: starter, kind: owner) {
       return witness
     }
     for (index, child) in children.enumerated() where child.experimentalFeature == nil {
-      if grammar.starters(of: child, owner: owner).contains(starter),
+      if grammar.starters(of: child, owner: owner, in: context, at: .unrestricted).contains(starter),
         let head = witness(for: starter, child: child, owner: owner, depth: depth)
       {
         var tail: [String] = []
@@ -236,7 +239,7 @@ final class WitnessGenerator {
         }
         return head + tail
       }
-      if !child.isOptional && !grammar.isNullable(child) {
+      if !child.isOptional && !grammar.isNullable(child, in: context) {
         return nil
       }
     }
@@ -247,14 +250,13 @@ final class WitnessGenerator {
     switch child.kind {
     case .node(let kind), .collection(let kind, _, _, _, _):
       // A starter the slot accepts in addition to those of its kind, e.g. an
-      // operator reference as a whole argument, is the whole node. The parser
-      // takes an operator as a reference only if ',' or ')' follows it.
-      if expressionSlotAdditions["\(owner.syntaxType).\(child.identifier.text)"]?.contains(starter) ?? false {
-        return tokenSpelling(of: starter).map { [$0, ","] }
+      // operator reference as a whole argument, is the whole node.
+      if let witness = grammar.additionalStarterWitness(for: starter, slot: SlotName(owner, child.identifier.text)) {
+        return witness
       }
       return witness(for: starter, kind: kind, depth: depth + 1)
     case .nodeChoices(let choices, _):
-      return choices.filter { grammar.starters(of: $0, owner: owner).contains(starter) }
+      return choices.filter { grammar.starters(of: $0, owner: owner, in: context, at: .unrestricted).contains(starter) }
         .compactMap { witness(for: starter, child: $0, owner: owner, depth: depth) }
         .min(by: { $0.count < $1.count })
     case .token:

@@ -34,11 +34,22 @@ func run() throws {
     // Debugging: the concrete kinds of each base kind whose FIRST contains a
     // starter.
     let grammar = Grammar()
-    for (base, kinds) in grammar.concreteKinds.sorted(by: { "\($0.key)" < "\($1.key)" }) where base != .syntax {
-      let matching = kinds.filter { grammar.first[$0, default: []].contains { $0.description == arguments[2] } }
+    for (base, kinds) in grammar.allConcreteKinds(in: .general).sorted(by: { "\($0.key)" < "\($1.key)" })
+    where base != .syntax {
+      let matching = kinds.filter { grammar.first(of: $0, in: .general).contains { $0.description == arguments[2] } }
       if !matching.isEmpty {
         print("\(base): \(matching.map { "\($0)" }.sorted().joined(separator: " "))")
       }
+    }
+    return
+  }
+  if arguments.count == 2, arguments[1] == "--check-annotations" {
+    // The annotations are validated when the grammar is created. List the
+    // slots holding a name reference that use the choices for any slot.
+    let grammar = Grammar()
+    print("Slots holding DeclReferenceExprSyntax with the choices for any slot:")
+    for slot in grammar.holdersWithoutAnnotations(of: .declReferenceExpr) {
+      print("  \(slot)")
     }
     return
   }
@@ -65,7 +76,7 @@ func run() throws {
 
   let isOracle = arguments.count == 3 && arguments[1] == "--oracle"
   guard arguments.count == 2 || isOracle else {
-    print("usage: completion-expectations [--oracle] <file.swift> | --corpus <file.swift>...")
+    print("usage: completion-expectations [--oracle] <file.swift> | --corpus <file.swift>... | --check-annotations")
     exit(1)
   }
   let marked = try String(contentsOfFile: arguments.last!, encoding: .utf8)

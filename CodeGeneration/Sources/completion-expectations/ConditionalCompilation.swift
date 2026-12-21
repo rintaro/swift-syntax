@@ -27,44 +27,14 @@
 
 import SyntaxSupport
 
-/// Restrictions on the starters of the elements of a collection, depending on
-/// whether the element is the first one.
-struct ElementStarters {
-  let first: Set<Starter>
-  let later: Set<Starter>
-}
-
-let elementStarterRestrictions: [SyntaxNodeKind: ElementStarters] = [
-  .ifConfigClauseList: ElementStarters(
-    first: [.token("#if")],
-    later: [.token("#elseif"), .token("#else")]
-  )
+let conditionalCompilationAnnotations: [Annotation] = [
+  .elementStarters(.ifConfigClauseList, first: [.token("#if")], later: [.token("#elseif"), .token("#else")]),
+  .kinds([.postfixIfConfigExpr], .wrapperOnly),
+  .layout(.lineStart([.token("#if"), .token("#elseif"), .token("#else"), .token("#endif")])),
+  .witness(.ifConfigDecl, .token("#if"), ["#if", "x", "\n", "#endif"]),
+  .witness(.ifConfigClause, .token("#if"), ["#if", "x", "\n"]),
+  .witness(.ifConfigClause, .token("#elseif"), ["#elseif", "x", "\n"]),
+  .witness(.ifConfigClause, .token("#else"), ["#else", "\n"]),
+  // The first clause holds a postfix member access.
+  .witness(.postfixIfConfigExpr, .token("#if"), ["#if", "x", "\n", ".x", "\n", "#endif"]),
 ]
-
-/// Wrappers that only wrap a node, even if the grammar has the wrapped node as
-/// an optional child, so they don't start a node of their base kind.
-let wrapperOnlyKinds: Set<SyntaxNodeKind> = [.postfixIfConfigExpr]
-
-/// Starters that are written only at the start of a line.
-let lineStartStarters: Set<Starter> = [
-  .token("#if"), .token("#elseif"), .token("#else"), .token("#endif"),
-]
-
-/// Witnesses for conditional compilation, by the node kind a starter begins,
-/// with `"\n"` where the parser needs a line break: after a condition, and
-/// before a directive.
-func conditionalCompilationWitness(for starter: Starter, kind: SyntaxNodeKind) -> [String]? {
-  switch (kind, starter) {
-  case (.ifConfigDecl, .token("#if")):
-    return ["#if", "x", "\n", "#endif"]
-  case (.ifConfigClause, .token("#if")), (.ifConfigClause, .token("#elseif")):
-    return ["\(starter)", "x", "\n"]
-  case (.ifConfigClause, .token("#else")):
-    return ["#else", "\n"]
-  case (.postfixIfConfigExpr, .token("#if")):
-    // The first clause holds a postfix member access.
-    return ["#if", "x", "\n", ".x", "\n", "#endif"]
-  default:
-    return nil
-  }
-}

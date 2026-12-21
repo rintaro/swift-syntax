@@ -42,11 +42,11 @@ struct Expectation {
 }
 
 extension Expectation {
-  func removing(_ removed: Set<Starter>) -> Expectation {
+  func filtering(_ isIncluded: (Starter) -> Bool) -> Expectation {
     Expectation(
       kind: kind,
       source: source,
-      starters: starters.subtracting(removed),
+      starters: starters.filter(isIncluded),
       nodeKind: nodeKind,
       nodeStart: nodeStart,
       witnessSource: witnessSource
@@ -113,41 +113,22 @@ private struct Slot {
   var isEmpty: Bool { start == end }
 }
 
-/// Collections whose elements are separated by a newline or ';'.
-private let newlineSeparatedKinds: Set<SyntaxNodeKind> = [.codeBlockItemList, .memberBlockItemList]
-
-/// Collections that have at least one element. 'defaultsToEmpty' in the
-/// grammar is set only for attributes, modifiers and the like, e.g. not for
-/// arguments, which can be empty, so it doesn't tell these apart.
-private let nonEmptyCollectionKinds: Set<SyntaxNodeKind> = [
-  .conditionElementList, .patternBindingList, .genericRequirementList, .inheritedTypeList,
-  .genericParameterList, .genericArgumentList, .switchCaseItemList, .enumCaseElementList,
-  .compositionTypeElementList, .importPathComponentList, .exprList, .primaryAssociatedTypeList,
-  .precedenceGroupNameList, .availabilityArgumentList, .declModifierList,
-]
-
 /// The nodes the parser creates for a missing node of a base kind.
 private let missingKinds: Set<SyntaxNodeKind> = [
   .missingExpr, .missingType, .missingDecl, .missingStmt, .missingPattern, .missing,
 ]
 
 final class ExpectationWalker {
-  /// The grammar for the context of the position being walked.
-  private(set) var grammar: Grammar
-  /// The grammar in a matching pattern, where every kind applies.
-  private let matchingGrammar: Grammar
-  /// The grammar elsewhere, without the kinds only valid in a matching
-  /// pattern.
-  private let nonMatchingGrammar: Grammar
+  let grammar: Grammar
+  /// The context of the position being walked.
+  private var context: Context = .general
 
   init(grammar: Grammar) {
     self.grammar = grammar
-    self.matchingGrammar = grammar
-    self.nonMatchingGrammar = Grammar(excluding: matchingOnlyKinds)
   }
 
   func expectations(at boundary: Boundary) -> [Expectation] {
-    grammar = isInMatchingPattern(contextNode(boundary)) ? matchingGrammar : nonMatchingGrammar
+    context = self.context(of: contextNode(boundary))
     // A missing node at the position has to be written first: the nodes
     // containing it can't be extended or followed until it is.
     let missing = missingExpectations(boundary)
@@ -181,7 +162,7 @@ final class ExpectationWalker {
   private func applyLineStart(_ expectations: [Expectation], boundary: Boundary) -> [Expectation] {
     let isLineStart = boundary.previous == nil || boundary.hasNewlineBefore
     return expectations.map { expectation in
-      isLineStart ? expectation : expectation.removing(lineStartStarters)
+      isLineStart ? expectation : expectation.filtering { !grammar.requiresLineStart($0) }
     }.filter { !$0.starters.isEmpty }
   }
 
@@ -198,25 +179,20 @@ final class ExpectationWalker {
 
   // MARK: Context
 
-  /// `starters` of slots of `node`, without the choices that aren't valid
-  /// where `node` is, e.g. an operator as the base name of a member name.
-  private func refined(_ starters: Set<Starter>, in node: Syntax, kind: SyntaxNodeKind) -> Set<Starter> {
-    guard kind == .declReferenceExpr else {
-      return starters
+  /// Where the slots of `node` are: the slot holding it, and the conditions
+  /// on the node holding it, e.g. for the base name of a member name.
+  private func site(of node: Syntax) -> Site {
+    guard let parent = node.parent else {
+      return .anywhere
     }
-    guard let parent = node.parent, let parentKind = self.kind(of: parent),
-      let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id })
-    else {
-      return starters.subtracting(baseNameExcludedInExpressions)
-    }
-    let name = "\(parentKind.syntaxType).\(slot.child.identifier.text)"
-    guard var excluded = baseNameExcludedBySlot[name] else {
-      return starters.subtracting(baseNameExcludedInExpressions)
-    }
-    if parent.as(MemberAccessExprSyntax.self)?.base == nil {
-      excluded.formUnion(baseNameExcludedWithoutBase)
-    }
-    return starters.subtracting(excluded)
+    let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id })
+    let heldBy = slot.flatMap { slot in kind(of: parent).map { SlotName($0, slot.child.identifier.text) } }
+    return Site(heldBy: heldBy, conditions: grammar.conditions(on: parent))
+  }
+
+  /// The starters of a sequence of children of `node`.
+  private func starters(of children: [Child], in node: Syntax, kind: SyntaxNodeKind) -> Set<Starter> {
+    grammar.startersOfSequence(children, owner: kind, in: context, at: site(of: node)).0
   }
 
   /// The node whose context is the position's: the first missing token
@@ -246,25 +222,22 @@ final class ExpectationWalker {
     return node ?? Syntax(boundary.next)
   }
 
-  /// Whether `node` is in a matching pattern.
-  private func isInMatchingPattern(_ node: Syntax) -> Bool {
+  /// The context of `node`: the context started by the nearest slot holding
+  /// it that starts one, up to a node starting a context of its own.
+  private func context(of node: Syntax) -> Context {
     var current = node
     while let parent = current.parent, let kind = kind(of: parent) {
-      if contextBoundaryKinds.contains(kind) {
-        return false
+      if grammar.isContextBoundary(kind) {
+        return .general
       }
-      if let slot = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id }) {
-        let name = "\(kind.syntaxType).\(slot.child.identifier.text)"
-        if matchingPatternSlots.contains(name) {
-          return true
-        }
-        if name == "ForStmtSyntax.pattern" {
-          return parent.as(ForStmtSyntax.self)?.caseKeyword != nil
-        }
+      if let slot = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id }),
+        let context = grammar.context(startedBy: SlotName(kind, slot.child.identifier.text), holder: parent)
+      {
+        return context
       }
       current = parent
     }
-    return false
+    return .general
   }
 
   // MARK: The slot at the next token
@@ -288,7 +261,7 @@ final class ExpectationWalker {
     guard let parent = node.parent, let kind = kind(of: parent) else {
       return []
     }
-    if let elementChoices = grammar.nodes[kind]?.collectionNode?.elementChoices {
+    if grammar.nodes[kind]?.collectionNode != nil {
       // Before an element, where elements are separated by a newline, with a
       // newline on both sides.
       let hasNewlineAfter =
@@ -296,14 +269,15 @@ final class ExpectationWalker {
       let isSeparatedBefore =
         boundary.hasNewlineBefore || boundary.previous == nil
         || [.leftBrace, .semicolon].contains(boundary.previous!.tokenKind)
-      guard newlineSeparatedKinds.contains(kind), hasNewlineAfter, isSeparatedBefore else {
+      guard grammar.isNewlineSeparated(kind), hasNewlineAfter, isSeparatedBefore else {
         return []
       }
+      let position: ElementPosition = parent.children(viewMode: .sourceAccurate).first?.id == node.id ? .first : .later
       return [
         Expectation(
           kind: .insert,
           source: "\(kind.syntaxType) element before the next token",
-          starters: elementChoices.reduce(into: Set<Starter>()) { $0.formUnion(grammar.first[$1, default: []]) },
+          starters: grammar.elementStarters(of: kind, at: position, in: context),
           nodeKind: kind,
           nodeStart: parent.position,
           witnessSource: .kind(kind)
@@ -317,7 +291,7 @@ final class ExpectationWalker {
       Expectation(
         kind: .insert,
         source: "\(kind.syntaxType).\(slot.child.identifier.text) at the next token",
-        starters: refined(grammar.starters(of: slot.child, owner: kind), in: parent, kind: kind),
+        starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent)),
         nodeKind: kind,
         nodeStart: parent.position,
         witnessSource: .children([slot.child], owner: kind)
@@ -346,7 +320,7 @@ final class ExpectationWalker {
         // The element can be omitted if the collection has other elements or
         // can be empty, e.g. not the condition of 'if'.
         let hasOtherElements = parent.children(viewMode: .sourceAccurate).contains { $0.id != node.id }
-        return hasOtherElements || !nonEmptyCollectionKinds.contains(parentKind)
+        return hasOtherElements || !grammar.isNonEmpty(parentKind)
       }
       node = parent
     }
@@ -373,7 +347,7 @@ final class ExpectationWalker {
             Expectation(
               kind: .missing,
               source: "\(kind.syntaxType)",
-              starters: grammar.first[base, default: []],
+              starters: grammar.first(of: base, in: context),
               nodeKind: self.kind(of: owner) ?? kind,
               nodeStart: start(of: owner, at: boundary),
               witnessSource: .kind(base)
@@ -385,7 +359,7 @@ final class ExpectationWalker {
           let empty = slots[..<index].reversed().prefix(while: { $0.isEmpty }).reversed()
             .filter { !$0.child.isUnexpectedNodes }
           let children = empty.map(\.child) + [slots[index].child]
-          let starters = refined(grammar.startersOfSequence(children, owner: kind).0, in: parent, kind: kind)
+          let starters = starters(of: children, in: parent, kind: kind)
           result.append(
             Expectation(
               kind: .missing,
@@ -423,7 +397,7 @@ final class ExpectationWalker {
     // Open slots after the last child with text.
     if let slots = slots(of: node), let lastIndex = slots.lastIndex(where: { !$0.isEmpty }) {
       let trailing = slots[(lastIndex + 1)...].filter { $0.isEmpty && !$0.child.isUnexpectedNodes }
-      let starters = refined(grammar.startersOfSequence(trailing.map(\.child), owner: kind).0, in: node, kind: kind)
+      let starters = starters(of: trailing.map(\.child), in: node, kind: kind)
       if !starters.isEmpty {
         let names = trailing.map(\.child.identifier.text).joined(separator: ", ")
         result.append(
@@ -443,13 +417,13 @@ final class ExpectationWalker {
     // base kind, e.g. not for the trailing closure of a call.
     // A sequence expression isn't wrapped: its last operand is.
     let wrappers =
-      kind != .sequenceExpr && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(of: kind) : []
+      kind != .sequenceExpr && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(of: kind, in: context) : []
     // An operand of a sequence expression is continued by the sequence it's
     // in, not by a sequence expression wrapping it.
     let enclosingSequence = node.parent.flatMap { $0.kind == .exprList ? $0.parent : nil }
       .flatMap { $0.kind == .sequenceExpr ? $0 : nil }
     for wrapper in wrappers {
-      if boundary.hasTriviaBefore && wrappersRequiringNoTrivia.contains(wrapper.kind) {
+      if boundary.hasTriviaBefore && grammar.requiresNoTriviaBefore(wrapper: wrapper.kind) {
         continue
       }
       result.append(
@@ -468,14 +442,11 @@ final class ExpectationWalker {
     // The next element of a collection. Statements and members are separated
     // by a newline or ';'.
     if let parent = node.parent, let parentKind = self.kind(of: parent), enclosingSequence == nil,
-      let elementChoices = grammar.nodes[parentKind]?.collectionNode?.elementChoices,
-      !(newlineSeparatedKinds.contains(parentKind) && !boundary.hasNewlineBefore
+      grammar.nodes[parentKind]?.collectionNode != nil,
+      !(grammar.isNewlineSeparated(parentKind) && !boundary.hasNewlineBefore
         && boundary.previous?.tokenKind != .semicolon)
     {
-      var starters = elementChoices.reduce(into: Set<Starter>()) { $0.formUnion(grammar.first[$1, default: []]) }
-      if let restriction = elementStarterRestrictions[parentKind] {
-        starters.formIntersection(restriction.later)
-      }
+      var starters = grammar.elementStarters(of: parentKind, at: .later, in: context)
       // In a comma-separated collection, the next element needs a comma after
       // the current one first.
       if let separator = slots(of: node)?.first(where: { $0.child.identifier.text == "trailingComma" }),
@@ -523,7 +494,7 @@ final class ExpectationWalker {
       }
       break
     }
-    let starters = refined(grammar.startersOfSequence(children, owner: kind).0, in: container, kind: kind)
+    let starters = starters(of: children, in: container, kind: kind)
     let names = children.map(\.identifier.text).joined(separator: ", ")
     return [
       Expectation(

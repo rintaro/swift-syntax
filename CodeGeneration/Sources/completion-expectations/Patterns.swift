@@ -25,18 +25,18 @@
 
 import SyntaxSupport
 
-/// The node kinds that only appear in a matching pattern.
-let matchingOnlyKinds: Set<SyntaxNodeKind> = [.expressionPattern, .isTypePattern, .patternExpr]
-
-/// The pattern slots that hold a matching pattern, as 'Kind.child'.
-/// 'ForStmtSyntax.pattern' is one only with 'case'.
-let matchingPatternSlots: Set<String> = [
-  "SwitchCaseItemSyntax.pattern", "MatchingPatternConditionSyntax.pattern", "CatchItemSyntax.pattern",
-  "OptionalBindingConditionSyntax.pattern",
-]
-
-/// Nodes that start a context of their own, so an enclosing pattern doesn't
-/// apply inside them, e.g. a closure in a pattern.
-let contextBoundaryKinds: Set<SyntaxNodeKind> = [
-  .closureExpr, .codeBlock, .memberBlock, .accessorBlock, .sourceFile,
+let patternAnnotations: [Annotation] = [
+  .kinds([.expressionPattern, .isTypePattern, .patternExpr], .onlyIn(.matchingPattern)),
+  // A closure or a block in a pattern starts a context of its own.
+  .contextSlots(
+    .matchingPattern,
+    [
+      (SlotName(.switchCaseItem, "pattern"), nil),
+      (SlotName(.matchingPatternCondition, "pattern"), nil),
+      (SlotName(.catchItem, "pattern"), nil),
+      (SlotName(.optionalBindingCondition, "pattern"), nil),
+      (SlotName(.forStmt, "pattern"), .forWithCase),
+    ],
+    boundaries: [.closureExpr, .codeBlock, .memberBlock, .accessorBlock, .sourceFile]
+  ),
 ]

@@ -14,6 +14,7 @@
 // identifier slots can start a node (FIRST), and which nodes can wrap a node
 // as their first child (Wrappers).
 
+import SwiftSyntax
 import SyntaxSupport
 
 /// Something that can start a node.
@@ -35,40 +36,6 @@ enum Starter: Hashable, CustomStringConvertible {
   }
 }
 
-/// Node kinds that only exist after operator folding, which the parser never
-/// produces. The parser produces a sequence expression with unresolved
-/// elements instead.
-let foldedOnlyKinds: Set<SyntaxNodeKind> = [.infixOperatorExpr, .asExpr, .isExpr, .ternaryExpr]
-
-/// Node kinds that can only appear in a specific context, so they don't start
-/// a node of their base kind elsewhere: accessors only appear in an accessor
-/// block, and `class` as a type only in the inheritance clause of a protocol.
-let contextOnlyKinds: Set<SyntaxNodeKind> = [.accessorDecl, .classRestrictionType]
-
-/// Node kinds that only the parser's recovery produces: unexpected code and
-/// missing nodes. They don't start a node of their base kind.
-let recoveryOnlyKinds: Set<SyntaxNodeKind> = [
-  .unexpectedCodeDecl, .missingDecl, .missingExpr, .missingStmt, .missingPattern, .missingType, .missing,
-]
-
-/// Children that can be present only if an earlier child of the same node is.
-/// The grammar has both as optional children.
-let childPrerequisites: [String: String] = [
-  "additionalTrailingClosures": "trailingClosure"
-]
-
-/// The elements that can follow an expression in a sequence expression.
-let sequenceContinuationKinds: [SyntaxNodeKind] = [
-  .binaryOperatorExpr, .assignmentExpr, .unresolvedTernaryExpr, .unresolvedAsExpr, .unresolvedIsExpr, .arrowExpr,
-]
-
-/// Wrappers whose slot after the wrapped node must follow it without trivia,
-/// e.g. a call's '(' or a postfix '!'.
-let wrappersRequiringNoTrivia: Set<SyntaxNodeKind> = [
-  .functionCallExpr, .subscriptCallExpr, .forceUnwrapExpr, .optionalChainingExpr, .postfixOperatorExpr,
-  .genericSpecializationExpr,
-]
-
 /// Matching delimiters. An optional opening delimiter with a matching optional
 /// closing delimiter later in the layout encloses the children between them,
 /// which can't be present without the delimiters.
@@ -76,106 +43,360 @@ private let delimiters: [Token: Token] = [
   .leftParen: .rightParen, .leftSquare: .rightSquare, .leftAngle: .rightAngle, .leftBrace: .rightBrace,
 ]
 
+/// Where the starters of a slot are asked for: the slot holding the node
+/// with the slot, and the conditions that hold on the node holding it.
+struct Site {
+  let heldBy: SlotName?
+  let conditions: Set<Condition>
+  /// Whether the excluded choices of token slots apply.
+  var appliesExclusions = true
+
+  /// A node not held by a slot with annotations of its own.
+  static let anywhere = Site(heldBy: nil, conditions: [])
+  /// Any choice of a token slot, for spelling a witness, whose starter has
+  /// been decided already.
+  static let unrestricted = Site(heldBy: nil, conditions: [], appliesExclusions: false)
+}
+
+/// The position of an element in a collection.
+enum ElementPosition {
+  case first
+  case later
+}
+
 final class Grammar {
   let nodes: [SyntaxNodeKind: Node]
-  /// The concrete kinds for each base kind, e.g. all expressions for `.expr`.
-  let concreteKinds: [SyntaxNodeKind: [SyntaxNodeKind]]
   /// The kind for the name of a runtime `SyntaxKind`, e.g. "functionCallExpr".
   let kindsByName: [String: SyntaxNodeKind]
 
-  private(set) var first: [SyntaxNodeKind: Set<Starter>] = [:]
-  private(set) var nullable: Set<SyntaxNodeKind> = []
+  // MARK: Compiled annotations
 
-  /// - Parameter excluding: Node kinds that don't start a node of their base
-  ///   kind in the context the grammar is for, e.g. the kinds only valid in a
-  ///   matching pattern.
-  init(includeExperimental: Bool = false, excluding excludedKinds: Set<SyntaxNodeKind> = []) {
-    var nodes: [SyntaxNodeKind: Node] = [:]
+  /// The elements that can follow an expression in a sequence expression.
+  private(set) var sequenceContinuationKinds: [SyntaxNodeKind] = []
+  private var kindClasses: [SyntaxNodeKind: KindClass] = [:]
+  private var excludedChoices: [SlotName: [(heldBy: SlotName?, starters: Set<Starter>, when: Condition?)]] = [:]
+  /// The slots that hold a node with excluded choices of their own.
+  private var holdersWithExcludedChoices: Set<SlotName> = []
+  private var additionalStarters: [SlotName: [Starter: [String]]] = [:]
+  private var elementStarters: [SyntaxNodeKind: (first: Set<Starter>, later: Set<Starter>)] = [:]
+  private var prerequisites: [String: String] = [:]
+  private var nonEmptyKinds: Set<SyntaxNodeKind> = []
+  private var noTriviaWrappers: Set<SyntaxNodeKind> = []
+  private var lineStartStarters: Set<Starter> = []
+  private var newlineSeparatedKinds: Set<SyntaxNodeKind> = []
+  private var witnesses: [SyntaxNodeKind: [Starter: [String]]] = [:]
+  private var contextSlots: [(context: Context, slot: SlotName, condition: Condition?)] = []
+  private var contextBoundaries: Set<SyntaxNodeKind> = []
+
+  // MARK: Tables
+
+  private struct Table {
+    /// The concrete kinds for each base kind, e.g. all expressions for `.expr`.
     var concreteKinds: [SyntaxNodeKind: [SyntaxNodeKind]] = [:]
+    var first: [SyntaxNodeKind: Set<Starter>] = [:]
+    var nullable: Set<SyntaxNodeKind> = []
+  }
+
+  private var tables: [Context: Table] = [:]
+
+  init(includeExperimental: Bool = false, annotations: [Annotation] = allAnnotations) {
+    var nodes: [SyntaxNodeKind: Node] = [:]
     var kindsByName: [String: SyntaxNodeKind] = [:]
     for node in SYNTAX_NODES where includeExperimental || node.experimentalFeature == nil {
       nodes[node.kind] = node
       kindsByName["\(node.kind)"] = node.kind
-      // Underscored kinds are internal to a specific construct, e.g. the
-      // version of 'canImport', so they're context-only too.
-      let isInternal = "\(node.kind)".hasPrefix("_")
-      if !node.kind.isBase, !foldedOnlyKinds.contains(node.kind), !contextOnlyKinds.contains(node.kind),
-        !sequenceContinuationKinds.contains(node.kind), !recoveryOnlyKinds.contains(node.kind), !isInternal,
-        !wrapperOnlyKinds.contains(node.kind), !excludedKinds.contains(node.kind)
-      {
-        concreteKinds[node.base, default: []].append(node.kind)
-      }
     }
     self.nodes = nodes
-    self.concreteKinds = concreteKinds
     self.kindsByName = kindsByName
-    computeFixedPoint()
+    let problems = validate(annotations)
+    precondition(problems.isEmpty, "invalid annotations:\n" + problems.joined(separator: "\n"))
+    compile(annotations)
+    for context in Context.allCases {
+      tables[context] = computeTable(in: context)
+    }
+  }
+
+  private func compile(_ annotations: [Annotation]) {
+    for annotation in annotations {
+      switch annotation {
+      case .kinds(let kinds, let kindClass):
+        for kind in kinds where kindClasses[kind] == nil {
+          kindClasses[kind] = kindClass
+        }
+        if kindClass == .sequenceOnly {
+          sequenceContinuationKinds += kinds
+        }
+      case .excludedChoices(let slot, let heldBy, let starters, let condition):
+        excludedChoices[slot, default: []].append((heldBy, starters, condition))
+        if let heldBy {
+          holdersWithExcludedChoices.insert(heldBy)
+        }
+      case .additionalStarters(let slot, let starters):
+        additionalStarters[slot, default: [:]].merge(starters) { $1 }
+      case .elementStarters(let kind, let first, let later):
+        elementStarters[kind] = (first, later)
+      case .requires(let child, let earlier):
+        prerequisites[child] = earlier
+      case .nonEmpty(let kinds):
+        nonEmptyKinds.formUnion(kinds)
+      case .layout(.noTriviaBefore(let wrappers)):
+        noTriviaWrappers.formUnion(wrappers)
+      case .layout(.lineStart(let starters)):
+        lineStartStarters.formUnion(starters)
+      case .layout(.newlineSeparated(let kinds)):
+        newlineSeparatedKinds.formUnion(kinds)
+      case .witness(let kind, let starter, let tokens):
+        witnesses[kind, default: [:]][starter] = tokens
+      case .contextSlots(let context, let slots, let boundaries):
+        contextSlots += slots.map { (context, $0.0, $0.1) }
+        contextBoundaries.formUnion(boundaries)
+      }
+    }
+  }
+
+  // MARK: Validation
+
+  /// The problems of annotations that don't match the grammar: slots that
+  /// don't exist, choices a slot doesn't have, kinds in two classes, and
+  /// witnesses that don't start with their starter.
+  func validate(_ annotations: [Annotation]) -> [String] {
+    var problems: [String] = []
+    func child(of slot: SlotName) -> Child? {
+      nodes[slot.kind]?.layoutNode?.children.first { $0.identifier.text == slot.child }
+    }
+    func checkSlot(_ slot: SlotName) {
+      if child(of: slot) == nil {
+        problems.append("no slot \(slot)")
+      }
+    }
+    func checkCollection(_ kind: SyntaxNodeKind) {
+      if nodes[kind]?.collectionNode == nil {
+        problems.append("\(kind.syntaxType) isn't a collection")
+      }
+    }
+    var classes: [SyntaxNodeKind: KindClass] = [:]
+    for annotation in annotations {
+      switch annotation {
+      case .kinds(let kinds, let kindClass):
+        for kind in kinds {
+          if let existing = classes[kind], existing != kindClass {
+            problems.append("\(kind.syntaxType) is in two kind classes")
+          }
+          classes[kind] = kindClass
+        }
+      case .excludedChoices(let slot, let heldBy, let excluded, _):
+        heldBy.map(checkSlot)
+        guard let child = child(of: slot) else {
+          problems.append("no slot \(slot)")
+          continue
+        }
+        let choices = self.starters(of: child, owner: slot.kind, in: .general, at: .unrestricted)
+        for starter in excluded.subtracting(choices) {
+          problems.append("\(slot) has no choice \(starter)")
+        }
+      case .additionalStarters(let slot, let witnesses):
+        checkSlot(slot)
+        for (starter, witness) in witnesses where witness.first != tokenSpelling(of: starter) {
+          problems.append("the witness of \(starter) in \(slot) doesn't start with it")
+        }
+      case .elementStarters(let kind, _, _):
+        checkCollection(kind)
+      case .requires(let child, let earlier):
+        let hasPair = nodes.values.contains { node in
+          let names = node.layoutNode?.children.map(\.identifier.text) ?? []
+          return names.firstIndex(of: earlier).flatMap { e in names.firstIndex(of: child).map { e < $0 } } ?? false
+        }
+        if !hasPair {
+          problems.append("no node has \(earlier) before \(child)")
+        }
+      case .nonEmpty(let kinds), .layout(.newlineSeparated(let kinds)):
+        kinds.forEach(checkCollection)
+      case .layout(.noTriviaBefore), .layout(.lineStart):
+        break
+      case .witness(let kind, let starter, let witness):
+        if nodes[kind] == nil {
+          problems.append("no node \(kind.syntaxType)")
+        }
+        if witness.first != starter.description {
+          problems.append("the witness of \(starter) for \(kind.syntaxType) doesn't start with it")
+        }
+      case .contextSlots(_, let slots, _):
+        slots.map(\.0).forEach(checkSlot)
+      }
+    }
+    return problems
+  }
+
+  /// The slots holding a node of `kind` that have no annotation as a holder,
+  /// for annotations that depend on the slot holding a node.
+  func holdersWithoutAnnotations(of kind: SyntaxNodeKind) -> [SlotName] {
+    var result: [SlotName] = []
+    for node in SYNTAX_NODES where nodes[node.kind] != nil {
+      for child in node.layoutNode?.nonUnexpectedChildren ?? [] {
+        if case .node(kind) = child.kind {
+          let slot = SlotName(node.kind, child.identifier.text)
+          if !holdersWithExcludedChoices.contains(slot) {
+            result.append(slot)
+          }
+        }
+      }
+    }
+    return result
+  }
+
+  // MARK: Queries
+
+  /// The concrete kinds of a base kind that can start a node of it in the
+  /// context.
+  func concreteKinds(of base: SyntaxNodeKind, in context: Context) -> [SyntaxNodeKind]? {
+    tables[context]!.concreteKinds[base]
+  }
+
+  /// All base kinds with concrete kinds, and their concrete kinds.
+  func allConcreteKinds(in context: Context) -> [SyntaxNodeKind: [SyntaxNodeKind]] {
+    tables[context]!.concreteKinds
+  }
+
+  func first(of kind: SyntaxNodeKind, in context: Context) -> Set<Starter> {
+    tables[context]!.first[kind, default: []]
+  }
+
+  /// The starters of an element of a collection at the position.
+  func elementStarters(of kind: SyntaxNodeKind, at position: ElementPosition, in context: Context) -> Set<Starter> {
+    guard let elementChoices = nodes[kind]?.collectionNode?.elementChoices else {
+      return []
+    }
+    let starters = elementChoices.reduce(into: Set<Starter>()) { $0.formUnion(first(of: $1, in: context)) }
+    guard let restriction = elementStarters[kind] else {
+      return starters
+    }
+    return starters.intersection(position == .first ? restriction.first : restriction.later)
+  }
+
+  /// Whether a collection has at least one element.
+  func isNonEmpty(_ kind: SyntaxNodeKind) -> Bool {
+    nonEmptyKinds.contains(kind)
+  }
+
+  /// Whether the slot of a wrapper after the wrapped node follows it without
+  /// trivia.
+  func requiresNoTriviaBefore(wrapper kind: SyntaxNodeKind) -> Bool {
+    noTriviaWrappers.contains(kind)
+  }
+
+  /// Whether a starter is written only at the start of a line.
+  func requiresLineStart(_ starter: Starter) -> Bool {
+    lineStartStarters.contains(starter)
+  }
+
+  /// Whether the elements of a collection are separated by a newline or ';'.
+  func isNewlineSeparated(_ kind: SyntaxNodeKind) -> Bool {
+    newlineSeparatedKinds.contains(kind)
+  }
+
+  /// The annotated witness of a starter beginning a node of the kind.
+  func annotatedWitness(for starter: Starter, kind: SyntaxNodeKind) -> [String]? {
+    witnesses[kind]?[starter]
+  }
+
+  /// The witness of a starter that a slot accepts in addition to those of its
+  /// kind.
+  func additionalStarterWitness(for starter: Starter, slot: SlotName) -> [String]? {
+    additionalStarters[slot]?[starter]
+  }
+
+  /// The context that a slot starts, given the node holding it, if any.
+  func context(startedBy slot: SlotName, holder: Syntax) -> Context? {
+    contextSlots.first { $0.slot == slot && ($0.condition?.holds(on: holder) ?? true) }?.context
+  }
+
+  /// Whether nodes of the kind start a context of their own.
+  func isContextBoundary(_ kind: SyntaxNodeKind) -> Bool {
+    contextBoundaries.contains(kind)
+  }
+
+  /// The conditions of the annotations that hold on a node.
+  func conditions(on node: Syntax) -> Set<Condition> {
+    Set(Condition.allCases.filter { $0.holds(on: node) })
   }
 
   // MARK: FIRST
 
-  private func computeFixedPoint() {
+  private func computeTable(in context: Context) -> Table {
+    var table = Table()
+    for node in SYNTAX_NODES where nodes[node.kind] != nil {
+      if !node.kind.isBase, startsBase(node.kind, in: context) {
+        table.concreteKinds[node.base, default: []].append(node.kind)
+      }
+    }
+    tables[context] = table
     var changed = true
     while changed {
       changed = false
       // Base kinds are computed from their concrete kinds below.
       for kind in nodes.keys where !kind.isBase {
-        let (newFirst, newNullable) = computeFirst(of: kind)
-        if newFirst != first[kind, default: []] {
-          first[kind] = newFirst
+        let (newFirst, newNullable) = computeFirst(of: kind, in: context)
+        if newFirst != tables[context]!.first[kind, default: []] {
+          tables[context]!.first[kind] = newFirst
           changed = true
         }
-        if newNullable, !nullable.contains(kind) {
-          nullable.insert(kind)
+        if newNullable, !tables[context]!.nullable.contains(kind) {
+          tables[context]!.nullable.insert(kind)
           changed = true
         }
       }
       // Base kinds aren't in `nodes`. Compute them from their concrete kinds.
-      for (base, kinds) in concreteKinds {
-        let newFirst = kinds.reduce(into: Set<Starter>()) { $0.formUnion(first[$1, default: []]) }
-        if newFirst != first[base, default: []] {
-          first[base] = newFirst
+      for (base, kinds) in tables[context]!.concreteKinds {
+        let newFirst = kinds.reduce(into: Set<Starter>()) { $0.formUnion(first(of: $1, in: context)) }
+        if newFirst != tables[context]!.first[base, default: []] {
+          tables[context]!.first[base] = newFirst
           changed = true
         }
       }
     }
+    return tables[context]!
   }
 
-  private func computeFirst(of kind: SyntaxNodeKind) -> (Set<Starter>, Bool) {
+  /// Whether nodes of the kind start a node of their base kind in the context.
+  private func startsBase(_ kind: SyntaxNodeKind, in context: Context) -> Bool {
+    // Underscored kinds are internal to a specific construct, e.g. the
+    // version of 'canImport'.
+    if "\(kind)".hasPrefix("_") {
+      return false
+    }
+    switch kindClasses[kind] {
+    case nil:
+      return true
+    case .onlyIn(let only):
+      return only == context
+    case .foldedOnly, .sequenceOnly, .recoveryOnly, .contextOnly, .wrapperOnly:
+      return false
+    }
+  }
+
+  private func computeFirst(of kind: SyntaxNodeKind, in context: Context) -> (Set<Starter>, Bool) {
     guard let node = nodes[kind] else {
       return ([], false)
     }
-    if let collection = node.collectionNode {
+    if node.collectionNode != nil {
       // Whether the collection can be empty depends on the child that holds
       // it (see `isNullable`).
-      var starters = collection.elementChoices.reduce(into: Set<Starter>()) { $0.formUnion(first[$1, default: []]) }
-      if let restriction = elementStarterRestrictions[kind] {
-        starters.formIntersection(restriction.first)
-      }
-      return (starters, false)
+      return (elementStarters(of: kind, at: .first, in: context), false)
     }
     guard let layout = node.layoutNode else {
       return ([], false)
     }
-    let (starters, isNullable) = startersOfSequence(layout.nonUnexpectedChildren, owner: kind)
-    if kind == .declReferenceExpr {
-      return (starters.subtracting(baseNameExcludedInExpressions), isNullable)
-    }
-    return (starters, isNullable)
+    return startersOfSequence(layout.nonUnexpectedChildren, owner: kind, in: context, at: .anywhere)
   }
 
-  /// The starters of `DeclReferenceExprSyntax` with all the choices of its base
-  /// name.
-  func nameReferenceStarters() -> Set<Starter> {
-    guard let layout = nodes[.declReferenceExpr]?.layoutNode else {
-      return []
-    }
-    return startersOfSequence(layout.nonUnexpectedChildren, owner: .declReferenceExpr).0
-  }
-
-  /// The starters of a sequence of children, and whether all of them can be
-  /// absent.
-  func startersOfSequence(_ children: [Child], owner: SyntaxNodeKind) -> (Set<Starter>, Bool) {
+  /// The starters of a sequence of children of `owner`, and whether all of them
+  /// can be absent.
+  func startersOfSequence(
+    _ children: [Child],
+    owner: SyntaxNodeKind,
+    in context: Context,
+    at site: Site
+  ) -> (Set<Starter>, Bool) {
     var result = Set<Starter>()
     var index = 0
     while index < children.count {
@@ -189,20 +410,20 @@ final class Grammar {
       if child.isOptional, let open = singleToken(of: child), let close = delimiters[open],
         let closeIndex = children[(index + 1)...].firstIndex(where: { $0.isOptional && singleToken(of: $0) == close })
       {
-        result.formUnion(starters(of: child, owner: owner))
+        result.formUnion(starters(of: child, owner: owner, in: context, at: site))
         index = closeIndex + 1
         continue
       }
       // A child that can't be present without an earlier child, which is
       // absent here.
-      if let prerequisite = childPrerequisites[child.identifier.text],
+      if let prerequisite = prerequisites[child.identifier.text],
         children[..<index].contains(where: { $0.identifier.text == prerequisite })
       {
         index += 1
         continue
       }
-      result.formUnion(starters(of: child, owner: owner))
-      if !child.isOptional && !isNullable(child) {
+      result.formUnion(starters(of: child, owner: owner, in: context, at: site))
+      if !child.isOptional && !isNullable(child, in: context) {
         return (result, false)
       }
       index += 1
@@ -217,20 +438,23 @@ final class Grammar {
     return nil
   }
 
-  func starters(of child: Child, owner: SyntaxNodeKind) -> Set<Starter> {
+  /// The starters of a child of `owner`, where `owner` is at `site`.
+  func starters(of child: Child, owner: SyntaxNodeKind, in context: Context, at site: Site) -> Set<Starter> {
+    let slot = SlotName(owner, child.identifier.text)
     switch child.kind {
     case .node(let kind):
-      let slot = "\(owner.syntaxType).\(child.identifier.text)"
-      if kind == .declReferenceExpr, let excluded = baseNameExcludedBySlot[slot] {
-        return nameReferenceStarters().subtracting(excluded)
+      // A node with excluded choices of its own in this slot.
+      if holdersWithExcludedChoices.contains(slot), let layout = nodes[kind]?.layoutNode {
+        let site = Site(heldBy: slot, conditions: [])
+        return startersOfSequence(layout.nonUnexpectedChildren, owner: kind, in: context, at: site).0
       }
-      return first[kind, default: []].union(expressionSlotAdditions[slot] ?? [])
+      return first(of: kind, in: context).union(additionalStarters[slot].map { Set($0.keys) } ?? [])
     case .nodeChoices(let choices, _):
-      return choices.reduce(into: Set<Starter>()) { $0.formUnion(starters(of: $1, owner: owner)) }
+      return choices.reduce(into: Set<Starter>()) { $0.formUnion(starters(of: $1, owner: owner, in: context, at: site)) }
     case .collection(let kind, _, _, _, _):
-      return first[kind, default: []]
+      return first(of: kind, in: context)
     case .token(let choices, _, _):
-      return Set(
+      let starters = Set(
         choices.map { choice -> Starter in
           switch choice {
           case .keyword(let keyword):
@@ -242,15 +466,28 @@ final class Grammar {
           }
         }
       )
+      return starters.subtracting(excluded(in: slot, at: site))
     }
   }
 
-  func isNullable(_ child: Child) -> Bool {
+  /// The excluded choices of a token slot at a site: those for the slot
+  /// holding the node if it has its own, and otherwise those for any slot.
+  private func excluded(in slot: SlotName, at site: Site) -> Set<Starter> {
+    guard site.appliesExclusions, let rules = excludedChoices[slot] else {
+      return []
+    }
+    let specific = rules.filter { $0.heldBy != nil && $0.heldBy == site.heldBy }
+    let applicable = specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific
+    return applicable.filter { rule in rule.when.map { site.conditions.contains($0) } ?? true }
+      .reduce(into: Set<Starter>()) { $0.formUnion($1.starters) }
+  }
+
+  func isNullable(_ child: Child, in context: Context) -> Bool {
     switch child.kind {
     case .node(let kind):
-      return nullable.contains(kind)
+      return tables[context]!.nullable.contains(kind)
     case .nodeChoices(let choices, _):
-      return choices.contains { isNullable($0) }
+      return choices.contains { isNullable($0, in: context) }
     case .collection(_, _, let defaultsToEmpty, _, _):
       // A collection that defaults to empty, e.g. attributes or modifiers, can
       // be absent.
@@ -274,25 +511,26 @@ final class Grammar {
 
   /// The wrappers of a node of `kind`: nodes of the same base kind whose first
   /// child accepts `kind`, so they can take the place of the node.
-  func wrappers(of kind: SyntaxNodeKind) -> [Wrapper] {
+  func wrappers(of kind: SyntaxNodeKind, in context: Context) -> [Wrapper] {
     guard let base = nodes[kind]?.base, base.isBase, base != .syntax else {
       return []
     }
     var result: [Wrapper] = []
-    for (wrapperKind, node) in nodes where node.base == base && !foldedOnlyKinds.contains(wrapperKind) {
+    for (wrapperKind, node) in nodes where node.base == base && kindClasses[wrapperKind] != .foldedOnly {
       guard let children = node.layoutNode?.nonUnexpectedChildren, let firstChild = children.first,
         accepts(firstChild, kind: kind, base: base)
       else {
         continue
       }
-      let (starters, _) = startersOfSequence(Array(children.dropFirst()), owner: wrapperKind)
+      let rest = Array(children.dropFirst())
+      let (starters, _) = startersOfSequence(rest, owner: wrapperKind, in: context, at: .anywhere)
       if !starters.isEmpty {
-        result.append(Wrapper(kind: wrapperKind, starters: starters, children: Array(children.dropFirst())))
+        result.append(Wrapper(kind: wrapperKind, starters: starters, children: rest))
       }
     }
     if base == .expr {
       // A sequence expression continues an expression with an operator.
-      let starters = sequenceContinuationKinds.reduce(into: Set<Starter>()) { $0.formUnion(first[$1, default: []]) }
+      let starters = sequenceContinuationKinds.reduce(into: Set<Starter>()) { $0.formUnion(first(of: $1, in: context)) }
       result.append(Wrapper(kind: .sequenceExpr, starters: starters, children: []))
     }
     return result.sorted { "\($0.kind)" < "\($1.kind)" }

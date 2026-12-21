@@ -18,7 +18,8 @@
 //
 // - As an expression: not `deinit` and `subscript`, which start declarations,
 //   nor an integer literal, which is a literal expression. An operator only
-//   as a whole argument or tuple element: `foo(+)`, `(+)`.
+//   as a whole argument or tuple element: `foo(+)`, `(+)`. The parser takes
+//   an operator as a reference only if ',' or ')' follows it.
 // - As a member name: not `$0`, nor an operator, which the lexer reads
 //   together with the '.' as a postfix operator ('Int.+'). An integer literal
 //   only with a base: `x.1` is a tuple element, `.1` is an invalid floating
@@ -26,25 +27,21 @@
 
 import SyntaxSupport
 
-/// The base name choices that aren't valid as an expression.
-let baseNameExcludedInExpressions: Set<Starter> = [
-  .keyword("deinit"), .keyword("subscript"), .token("binaryOperator"), .token("integerLiteral"),
-]
+private let baseName = SlotName(.declReferenceExpr, "baseName")
+private let memberName = SlotName(.memberAccessExpr, "declName")
 
-/// The base name choices that aren't valid in a slot holding a
-/// `DeclReferenceExprSyntax`, as 'Kind.child'. Other slots exclude
-/// `baseNameExcludedInExpressions`.
-let baseNameExcludedBySlot: [String: Set<Starter>] = [
-  "MemberAccessExprSyntax.declName": [.token("binaryOperator"), .token("dollarIdentifier")],
-  "KeyPathPropertyComponentSyntax.declName": [.token("binaryOperator"), .token("dollarIdentifier")],
-]
-
-/// The base name choice that isn't valid in a member name without a base.
-let baseNameExcludedWithoutBase: Set<Starter> = [.token("integerLiteral")]
-
-/// Starters that a slot of an expression accepts in addition to the starters
-/// of expressions, as 'Kind.child': an operator reference as a whole argument
-/// or tuple element.
-let expressionSlotAdditions: [String: Set<Starter>] = [
-  "LabeledExprSyntax.expression": [.token("binaryOperator")]
+let nameReferenceAnnotations: [Annotation] = [
+  .excludedChoices(
+    baseName,
+    heldBy: nil,
+    [.keyword("deinit"), .keyword("subscript"), .token("binaryOperator"), .token("integerLiteral")]
+  ),
+  .excludedChoices(baseName, heldBy: memberName, [.token("binaryOperator"), .token("dollarIdentifier")]),
+  .excludedChoices(baseName, heldBy: memberName, [.token("integerLiteral")], when: .memberAccessWithoutBase),
+  .excludedChoices(
+    baseName,
+    heldBy: SlotName(.keyPathPropertyComponent, "declName"),
+    [.token("binaryOperator"), .token("dollarIdentifier")]
+  ),
+  .additionalStarters(SlotName(.labeledExpr, "expression"), [.token("binaryOperator"): ["+", ","]]),
 ]
