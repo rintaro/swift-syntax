@@ -198,6 +198,27 @@ final class ExpectationWalker {
 
   // MARK: Context
 
+  /// `starters` of slots of `node`, without the choices that aren't valid
+  /// where `node` is, e.g. an operator as the base name of a member name.
+  private func refined(_ starters: Set<Starter>, in node: Syntax, kind: SyntaxNodeKind) -> Set<Starter> {
+    guard kind == .declReferenceExpr else {
+      return starters
+    }
+    guard let parent = node.parent, let parentKind = self.kind(of: parent),
+      let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id })
+    else {
+      return starters.subtracting(baseNameExcludedInExpressions)
+    }
+    let name = "\(parentKind.syntaxType).\(slot.child.identifier.text)"
+    guard var excluded = baseNameExcludedBySlot[name] else {
+      return starters.subtracting(baseNameExcludedInExpressions)
+    }
+    if parent.as(MemberAccessExprSyntax.self)?.base == nil {
+      excluded.formUnion(baseNameExcludedWithoutBase)
+    }
+    return starters.subtracting(excluded)
+  }
+
   /// The node whose context is the position's: the first missing token
   /// between the tokens around the position, which is in the slot being
   /// written, or the innermost node containing both tokens.
@@ -296,7 +317,7 @@ final class ExpectationWalker {
       Expectation(
         kind: .insert,
         source: "\(kind.syntaxType).\(slot.child.identifier.text) at the next token",
-        starters: grammar.starters(of: slot.child, owner: kind),
+        starters: refined(grammar.starters(of: slot.child, owner: kind), in: parent, kind: kind),
         nodeKind: kind,
         nodeStart: parent.position,
         witnessSource: .children([slot.child], owner: kind)
@@ -364,7 +385,7 @@ final class ExpectationWalker {
           let empty = slots[..<index].reversed().prefix(while: { $0.isEmpty }).reversed()
             .filter { !$0.child.isUnexpectedNodes }
           let children = empty.map(\.child) + [slots[index].child]
-          let (starters, _) = grammar.startersOfSequence(children, owner: kind)
+          let starters = refined(grammar.startersOfSequence(children, owner: kind).0, in: parent, kind: kind)
           result.append(
             Expectation(
               kind: .missing,
@@ -402,7 +423,7 @@ final class ExpectationWalker {
     // Open slots after the last child with text.
     if let slots = slots(of: node), let lastIndex = slots.lastIndex(where: { !$0.isEmpty }) {
       let trailing = slots[(lastIndex + 1)...].filter { $0.isEmpty && !$0.child.isUnexpectedNodes }
-      let (starters, _) = grammar.startersOfSequence(trailing.map(\.child), owner: kind)
+      let starters = refined(grammar.startersOfSequence(trailing.map(\.child), owner: kind).0, in: node, kind: kind)
       if !starters.isEmpty {
         let names = trailing.map(\.child.identifier.text).joined(separator: ", ")
         result.append(
@@ -502,7 +523,7 @@ final class ExpectationWalker {
       }
       break
     }
-    let (starters, _) = grammar.startersOfSequence(children, owner: kind)
+    let starters = refined(grammar.startersOfSequence(children, owner: kind).0, in: container, kind: kind)
     let names = children.map(\.identifier.text).joined(separator: ", ")
     return [
       Expectation(

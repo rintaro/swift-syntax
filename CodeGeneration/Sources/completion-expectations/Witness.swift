@@ -246,6 +246,12 @@ final class WitnessGenerator {
   private func witness(for starter: Starter, child: Child, owner: SyntaxNodeKind, depth: Int) -> [String]? {
     switch child.kind {
     case .node(let kind), .collection(let kind, _, _, _, _):
+      // A starter the slot accepts in addition to those of its kind, e.g. an
+      // operator reference as a whole argument, is the whole node. The parser
+      // takes an operator as a reference only if ',' or ')' follows it.
+      if expressionSlotAdditions["\(owner.syntaxType).\(child.identifier.text)"]?.contains(starter) ?? false {
+        return tokenSpelling(of: starter).map { [$0, ","] }
+      }
       return witness(for: starter, kind: kind, depth: depth + 1)
     case .nodeChoices(let choices, _):
       return choices.filter { grammar.starters(of: $0, owner: owner).contains(starter) }

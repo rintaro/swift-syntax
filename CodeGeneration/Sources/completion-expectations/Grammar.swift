@@ -157,7 +157,20 @@ final class Grammar {
     guard let layout = node.layoutNode else {
       return ([], false)
     }
-    return startersOfSequence(layout.nonUnexpectedChildren, owner: kind)
+    let (starters, isNullable) = startersOfSequence(layout.nonUnexpectedChildren, owner: kind)
+    if kind == .declReferenceExpr {
+      return (starters.subtracting(baseNameExcludedInExpressions), isNullable)
+    }
+    return (starters, isNullable)
+  }
+
+  /// The starters of `DeclReferenceExprSyntax` with all the choices of its base
+  /// name.
+  func nameReferenceStarters() -> Set<Starter> {
+    guard let layout = nodes[.declReferenceExpr]?.layoutNode else {
+      return []
+    }
+    return startersOfSequence(layout.nonUnexpectedChildren, owner: .declReferenceExpr).0
   }
 
   /// The starters of a sequence of children, and whether all of them can be
@@ -207,7 +220,11 @@ final class Grammar {
   func starters(of child: Child, owner: SyntaxNodeKind) -> Set<Starter> {
     switch child.kind {
     case .node(let kind):
-      return first[kind, default: []]
+      let slot = "\(owner.syntaxType).\(child.identifier.text)"
+      if kind == .declReferenceExpr, let excluded = baseNameExcludedBySlot[slot] {
+        return nameReferenceStarters().subtracting(excluded)
+      }
+      return first[kind, default: []].union(expressionSlotAdditions[slot] ?? [])
     case .nodeChoices(let choices, _):
       return choices.reduce(into: Set<Starter>()) { $0.formUnion(starters(of: $1, owner: owner)) }
     case .collection(let kind, _, _, _, _):
