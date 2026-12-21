@@ -372,11 +372,19 @@ final class ExpectationWalker {
           // A node written in place of the missing node becomes part of the
           // missing node's parent.
           let owner = parent.parent ?? parent
+          // The starters of the slot holding the missing node, with its
+          // restrictions, or of its base kind in a collection.
+          let ownerKind = self.kind(of: owner)
+          let slot = slots(of: owner)?.first(where: { $0.raw?.id == parent.raw.id })
+          let starters =
+            slot.flatMap { slot in
+              ownerKind.map { grammar.starters(of: slot.child, owner: $0, in: context, at: site(of: owner)) }
+            } ?? grammar.first(of: base, in: context)
           result.append(
             Expectation(
               kind: .missing,
               source: "\(kind.syntaxType)",
-              starters: grammar.first(of: base, in: context),
+              starters: starters,
               nodeKind: self.kind(of: owner) ?? kind,
               nodeStart: start(of: owner, at: boundary),
               witnessSource: .kind(base)
@@ -446,7 +454,7 @@ final class ExpectationWalker {
     // base kind, e.g. not for the trailing closure of a call.
     // A sequence expression isn't wrapped: its last operand is.
     let wrappers =
-      kind != .sequenceExpr && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(of: kind, in: context) : []
+      kind != .sequenceExpr && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(of: kind, in: context, conditions: grammar.conditions(on: node)) : []
     // An operand of a sequence expression is continued by the sequence it's
     // in, not by a sequence expression wrapping it.
     let enclosingSequence = node.parent.flatMap { $0.kind == .exprList ? $0.parent : nil }

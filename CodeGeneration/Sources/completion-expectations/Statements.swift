@@ -17,6 +17,9 @@
 //   `return inout x` one followed by a variable declaration, while
 //   `let f = init` is valid. The expressions starting with other declaration
 //   keywords, e.g. `let`, aren't expressions there already.
+// - `case` doesn't start a statement: `EnumCaseDeclSyntax` is a declaration,
+//   but only a member. In the body of a switch case, `case` starts the next
+//   case, which the walk offers from the switch case list.
 
 import SyntaxSupport
 
@@ -25,5 +28,6 @@ let statementAnnotations: [Annotation] = [
     SlotName(.returnStmt, "expression"),
     heldBy: nil,
     .excluding([.keyword("init"), .keyword("inout")])
-  )
+  ),
+  .restrictedStarters(SlotName(.codeBlockItem, "item"), heldBy: nil, .excluding([.keyword("case")])),
 ]

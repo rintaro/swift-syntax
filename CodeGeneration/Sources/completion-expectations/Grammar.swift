@@ -86,6 +86,7 @@ final class Grammar {
   private var starterRules: [SlotName: [StarterRule]] = [:]
   /// The slots that hold a node with restricted starters of their own.
   private var holdersWithRestrictions: Set<SlotName> = []
+  private var wrapperRules: [SyntaxNodeKind: (only: Set<SyntaxNodeKind>, unless: Condition?)] = [:]
   private(set) var choiceRules: [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
   private var additionalStarters: [SlotName: [Starter: [String]]] = [:]
   private var elementStarters: [SyntaxNodeKind: (first: Set<Starter>, later: Set<Starter>)] = [:]
@@ -143,6 +144,8 @@ final class Grammar {
         }
       case .choiceByEnclosing(let slot, let enclosing, let choices):
         choiceRules.append((slot, enclosing, choices))
+      case .wraps(let wrapper, let only, let condition):
+        wrapperRules[wrapper] = (only, condition)
       case .additionalStarters(let slot, let starters):
         additionalStarters[slot, default: [:]].merge(starters) { $1 }
       case .elementStarters(let kind, let first, let later):
@@ -173,8 +176,16 @@ final class Grammar {
   /// witnesses that don't start with their starter.
   func validate(_ annotations: [Annotation]) -> [String] {
     var problems: [String] = []
+    // A child of the layout, or a choice of a child with node choices.
     func child(of slot: SlotName) -> Child? {
-      nodes[slot.kind]?.layoutNode?.children.first { $0.identifier.text == slot.child }
+      let children = nodes[slot.kind]?.layoutNode?.children ?? []
+      let choices = children.flatMap { child -> [Child] in
+        if case .nodeChoices(let choices, _) = child.kind {
+          return choices
+        }
+        return []
+      }
+      return (children + choices).first { $0.identifier.text == slot.child }
     }
     func checkSlot(_ slot: SlotName) {
       if child(of: slot) == nil {
@@ -212,6 +223,10 @@ final class Grammar {
         }
         for starter in restricted.subtracting(all) {
           problems.append("\(slot) has no starter \(starter)")
+        }
+      case .wraps(let wrapper, let only, _):
+        for kind in [wrapper] + Array(only) where nodes[kind] == nil {
+          problems.append("no node \(kind.syntaxType)")
         }
       case .choiceByEnclosing(let slot, let enclosing, let choices):
         guard case .nodeChoices(let children, _) = child(of: slot)?.kind else {
@@ -252,9 +267,9 @@ final class Grammar {
         if nodes[kind] == nil {
           problems.append("no node \(kind.syntaxType)")
         }
-        if case .identifier = starter {
-          // Any spelling of an identifier, e.g. an editor placeholder.
-        } else if witness.first != starter.description {
+        // Identifiers and tokens without a fixed spelling can be spelled in
+        // any way, e.g. an editor placeholder or '~'.
+        if tokenSpelling(of: starter) == starter.description, witness.first != starter.description {
           problems.append("the witness of \(starter) for \(kind.syntaxType) doesn't start with it")
         }
       case .contextSlots(_, let slots, _):
@@ -588,8 +603,9 @@ final class Grammar {
   }
 
   /// The wrappers of a node of `kind`: nodes of the same base kind whose first
-  /// child accepts `kind`, so they can take the place of the node.
-  func wrappers(of kind: SyntaxNodeKind, in context: Context) -> [Wrapper] {
+  /// child accepts `kind`, so they can take the place of the node, except
+  /// those that don't wrap it, given the conditions that hold on it.
+  func wrappers(of kind: SyntaxNodeKind, in context: Context, conditions: Set<Condition> = []) -> [Wrapper] {
     guard let base = nodes[kind]?.base, base.isBase, base != .syntax else {
       return []
     }
@@ -598,6 +614,11 @@ final class Grammar {
       guard let children = node.layoutNode?.nonUnexpectedChildren, let firstChild = children.first,
         accepts(firstChild, kind: kind, base: base)
       else {
+        continue
+      }
+      if let rule = wrapperRules[wrapperKind],
+        !rule.only.contains(kind) || rule.unless.map({ conditions.contains($0) }) ?? false
+      {
         continue
       }
       let rest = Array(children.dropFirst())

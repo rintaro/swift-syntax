@@ -116,6 +116,9 @@ enum Annotation {
     when: Condition? = nil,
     in: Context? = nil
   )
+  /// The wrapper only wraps nodes of the kinds, and not where the condition
+  /// holds on the wrapped node, if given.
+  case wraps(SyntaxNodeKind, only: Set<SyntaxNodeKind>, unless: Condition? = nil)
   /// The choice of a slot with node choices, by the kind of the parent of the
   /// nearest enclosing node of the kind `enclosing`.
   case choiceByEnclosing(SlotName, enclosing: SyntaxNodeKind, [SyntaxNodeKind: String])
@@ -140,7 +143,7 @@ enum Annotation {
 /// All annotations.
 let allAnnotations: [Annotation] =
   generalAnnotations + conditionalCompilationAnnotations + patternAnnotations + nameReferenceAnnotations
-  + declarationAnnotations + statementAnnotations
+  + declarationAnnotations + statementAnnotations + expressionAnnotations
 
 /// Annotations that aren't about a specific construct.
 private let generalAnnotations: [Annotation] = [

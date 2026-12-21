@@ -58,8 +58,8 @@ private let matchingDelimiters: [String: String] = ["(": ")", "[": "]", "<": ">"
 /// how the tokens bind, e.g. after '.'.
 func joinTokens(_ tokens: [String]) -> String {
   // A prefix operator and '&' bind to the operand only without a space.
-  let noSpaceAfter: Set<String> = [".", "(", "[", "\\", "#", "@", "$", "-", "&"]
-  let noSpaceBefore: Set<String> = [".", ")", "]", ",", ":"]
+  let noSpaceAfter: Set<String> = [".", "(", "[", "\\", "#", "@", "$", "-", "~", "&", "<"]
+  let noSpaceBefore: Set<String> = [".", ")", "]", ",", ":", ">"]
   // A regex literal: no space inside its slashes.
   if tokens.count == 3, tokens[0] == "/", tokens[2] == "/" {
     return tokens.joined()
