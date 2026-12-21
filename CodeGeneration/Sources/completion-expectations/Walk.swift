@@ -31,6 +31,12 @@ struct Expectation {
   /// Where the expectation comes from, e.g. 'FunctionCallExprSyntax.additionalTrailingClosures'.
   let source: String
   let starters: Set<Starter>
+  /// The node a starter written at the position becomes part of: the node with
+  /// the open slot, the collection, the wrapper, or the parent of the missing
+  /// node.
+  let nodeKind: SyntaxNodeKind
+  /// Where that node starts. A wrapper starts where the node it wraps starts.
+  let nodeStart: AbsolutePosition
 }
 
 /// The tokens around the position.
@@ -125,17 +131,35 @@ final class ExpectationWalker {
     var token = boundary.previous?.nextToken(viewMode: .all) ?? boundary.next.root.firstToken(viewMode: .all)
     var result: [Expectation] = []
     while let current = token, current.id != boundary.next.id {
-      if current.presence == .missing, let parent = current.parent, let kind = kind(of: parent) {
+      // The parser's recovery can put a present token in unexpected nodes and
+      // add a missing token of the same kind after them, e.g. the '.' of 'foo.'
+      // at the end of a line. The token is already written.
+      let isRecoveredTwin =
+        boundary.previous.map {
+          $0.tokenKind == current.tokenKind && $0.parent?.kind == .unexpectedNodes
+        } ?? false
+      if current.presence == .missing, !isRecoveredTwin, let parent = current.parent, let kind = kind(of: parent) {
         if let base = grammar.nodes[kind]?.base, missingKinds.contains(kind) {
+          // A node written in place of the missing node becomes part of the
+          // missing node's parent.
+          let owner = parent.parent ?? parent
           result.append(
-            Expectation(kind: .missing, source: "\(kind.syntaxType)", starters: grammar.first[base, default: []])
+            Expectation(
+              kind: .missing,
+              source: "\(kind.syntaxType)",
+              starters: grammar.first[base, default: []],
+              nodeKind: self.kind(of: owner) ?? kind,
+              nodeStart: owner.position
+            )
           )
         } else if let slot = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id }) {
           result.append(
             Expectation(
               kind: .missing,
               source: "\(kind.syntaxType).\(slot.child.identifier.text)",
-              starters: grammar.starters(of: slot.child, owner: kind)
+              starters: grammar.starters(of: slot.child, owner: kind),
+              nodeKind: kind,
+              nodeStart: parent.position
             )
           )
         }
@@ -163,7 +187,13 @@ final class ExpectationWalker {
       if !starters.isEmpty {
         let names = trailing.map(\.child.identifier.text).joined(separator: ", ")
         result.append(
-          Expectation(kind: .insert, source: "\(kind.syntaxType) after its last child: \(names)", starters: starters)
+          Expectation(
+            kind: .insert,
+            source: "\(kind.syntaxType) after its last child: \(names)",
+            starters: starters,
+            nodeKind: kind,
+            nodeStart: node.position
+          )
         )
       }
     }
@@ -179,7 +209,9 @@ final class ExpectationWalker {
         Expectation(
           kind: .extend,
           source: "\(kind.syntaxType) wrapped by \(wrapper.kind.syntaxType)",
-          starters: wrapper.starters
+          starters: wrapper.starters,
+          nodeKind: wrapper.kind,
+          nodeStart: node.position
         )
       )
     }
@@ -192,7 +224,15 @@ final class ExpectationWalker {
         && boundary.previous?.tokenKind != .semicolon)
     {
       let starters = elementChoices.reduce(into: Set<Starter>()) { $0.formUnion(grammar.first[$1, default: []]) }
-      result.append(Expectation(kind: .insert, source: "\(parentKind.syntaxType) next element", starters: starters))
+      result.append(
+        Expectation(
+          kind: .insert,
+          source: "\(parentKind.syntaxType) next element",
+          starters: starters,
+          nodeKind: parentKind,
+          nodeStart: parent.position
+        )
+      )
     }
     return result
   }
@@ -225,7 +265,15 @@ final class ExpectationWalker {
     }
     let (starters, _) = grammar.startersOfSequence(children, owner: kind)
     let names = children.map(\.identifier.text).joined(separator: ", ")
-    return [Expectation(kind: .insert, source: "\(kind.syntaxType) slots: \(names)", starters: starters)]
+    return [
+      Expectation(
+        kind: .insert,
+        source: "\(kind.syntaxType) slots: \(names)",
+        starters: starters,
+        nodeKind: kind,
+        nodeStart: container.position
+      )
+    ]
   }
 
   // MARK: Helpers

@@ -42,11 +42,12 @@ func run() throws {
     }
     return
   }
-  guard arguments.count == 2 else {
-    print("usage: completion-expectations <file.swift>")
+  let isOracle = arguments.count == 3 && arguments[1] == "--oracle"
+  guard arguments.count == 2 || isOracle else {
+    print("usage: completion-expectations [--oracle] <file.swift>")
     exit(1)
   }
-  let marked = try String(contentsOfFile: arguments[1], encoding: .utf8)
+  let marked = try String(contentsOfFile: arguments.last!, encoding: .utf8)
   guard let markerRange = marked.range(of: "#^^#") else {
     print("error: no '#^^#' marker")
     exit(1)
@@ -63,6 +64,10 @@ func run() throws {
   }
   let grammar = Grammar()
   let expectations = ExpectationWalker(grammar: grammar).expectations(at: boundary)
+  if isOracle {
+    runOracle(expectations: expectations, source: source, offset: offset)
+    return
+  }
 
   print("previous: \(boundary.previous.map { "\($0.tokenKind)" } ?? "none")")
   print("next: \(boundary.next.tokenKind)")
