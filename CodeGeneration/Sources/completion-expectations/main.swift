@@ -65,7 +65,7 @@ func run() throws {
   let grammar = Grammar()
   let expectations = ExpectationWalker(grammar: grammar).expectations(at: boundary)
   if isOracle {
-    runOracle(expectations: expectations, source: source, offset: offset)
+    runOracle(expectations: expectations, grammar: grammar, source: source, offset: offset)
     return
   }
 

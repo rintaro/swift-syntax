@@ -62,10 +62,11 @@ func representative(of starter: Starter) -> String? {
 func check(
   _ starter: Starter,
   of expectation: Expectation,
+  witness: [String]?,
   source: String,
   offset: Int
 ) -> OracleVerdict {
-  guard let text = representative(of: starter) else {
+  guard let text = witness.map(joinTokens) ?? representative(of: starter) else {
     return .skipped
   }
   var bytes = Array(source.utf8)
@@ -97,21 +98,24 @@ func check(
   return .misplaced(chain)
 }
 
-func runOracle(expectations: [Expectation], source: String, offset: Int) {
+func runOracle(expectations: [Expectation], grammar: Grammar, source: String, offset: Int) {
+  let generator = WitnessGenerator(grammar: grammar)
   for expectation in expectations {
     var accepted = 0
     var failures: [String] = []
     var skipped: [String] = []
     for starter in expectation.starters.sorted(by: { $0.description < $1.description }) {
-      switch check(starter, of: expectation, source: source, offset: offset) {
+      let witness = generator.witness(for: starter, of: expectation)
+      let written = witness.map { "'\(joinTokens($0))'" } ?? "no witness"
+      switch check(starter, of: expectation, witness: witness, source: source, offset: offset) {
       case .accepted:
         accepted += 1
       case .misplaced(let chain):
-        failures.append("\(starter): misplaced in \(chain)")
+        failures.append("\(starter) as \(written): misplaced in \(chain)")
       case .unexpected(let chain):
-        failures.append("\(starter): unexpected in \(chain)")
+        failures.append("\(starter) as \(written): unexpected in \(chain)")
       case .notAToken(let found):
-        failures.append("\(starter): not a token at the position (found \(found))")
+        failures.append("\(starter) as \(written): not a token at the position (found \(found))")
       case .skipped:
         skipped.append(starter.description)
       }

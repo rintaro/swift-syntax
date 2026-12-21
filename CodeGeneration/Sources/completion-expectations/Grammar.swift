@@ -42,8 +42,8 @@ let foldedOnlyKinds: Set<SyntaxNodeKind> = [.infixOperatorExpr, .asExpr, .isExpr
 
 /// Node kinds that can only appear in a specific context, so they don't start
 /// a node of their base kind elsewhere: accessors only appear in an accessor
-/// block.
-let contextOnlyKinds: Set<SyntaxNodeKind> = [.accessorDecl]
+/// block, and `class` as a type only in the inheritance clause of a protocol.
+let contextOnlyKinds: Set<SyntaxNodeKind> = [.accessorDecl, .classRestrictionType]
 
 /// Node kinds that only the parser's recovery produces: unexpected code and
 /// missing nodes. They don't start a node of their base kind.
@@ -229,6 +229,9 @@ final class Grammar {
   struct Wrapper {
     let kind: SyntaxNodeKind
     let starters: Set<Starter>
+    /// The wrapper's children after the wrapped node. Empty for a sequence
+    /// expression, which continues with an operator.
+    let children: [Child]
   }
 
   /// The wrappers of a node of `kind`: nodes of the same base kind whose first
@@ -246,13 +249,13 @@ final class Grammar {
       }
       let (starters, _) = startersOfSequence(Array(children.dropFirst()), owner: wrapperKind)
       if !starters.isEmpty {
-        result.append(Wrapper(kind: wrapperKind, starters: starters))
+        result.append(Wrapper(kind: wrapperKind, starters: starters, children: Array(children.dropFirst())))
       }
     }
     if base == .expr {
       // A sequence expression continues an expression with an operator.
       let starters = sequenceContinuationKinds.reduce(into: Set<Starter>()) { $0.formUnion(first[$1, default: []]) }
-      result.append(Wrapper(kind: .sequenceExpr, starters: starters))
+      result.append(Wrapper(kind: .sequenceExpr, starters: starters, children: []))
     }
     return result.sorted { "\($0.kind)" < "\($1.kind)" }
   }

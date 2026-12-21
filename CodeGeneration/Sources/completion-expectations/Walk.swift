@@ -37,6 +37,18 @@ struct Expectation {
   let nodeKind: SyntaxNodeKind
   /// Where that node starts. A wrapper starts where the node it wraps starts.
   let nodeStart: AbsolutePosition
+  /// What a starter begins, for completing it into a witness.
+  let witnessSource: WitnessSource
+}
+
+/// What a starter of an expectation begins.
+enum WitnessSource {
+  /// The sequence of children of `owner`.
+  case children([Child], owner: SyntaxNodeKind)
+  /// A node of the kind.
+  case kind(SyntaxNodeKind)
+  /// An operator continuing a sequence expression.
+  case sequenceContinuation
 }
 
 /// The tokens around the position.
@@ -149,7 +161,8 @@ final class ExpectationWalker {
               source: "\(kind.syntaxType)",
               starters: grammar.first[base, default: []],
               nodeKind: self.kind(of: owner) ?? kind,
-              nodeStart: owner.position
+              nodeStart: owner.position,
+              witnessSource: .kind(base)
             )
           )
         } else if let slot = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id }) {
@@ -159,7 +172,8 @@ final class ExpectationWalker {
               source: "\(kind.syntaxType).\(slot.child.identifier.text)",
               starters: grammar.starters(of: slot.child, owner: kind),
               nodeKind: kind,
-              nodeStart: parent.position
+              nodeStart: parent.position,
+              witnessSource: .children([slot.child], owner: kind)
             )
           )
         }
@@ -192,7 +206,8 @@ final class ExpectationWalker {
             source: "\(kind.syntaxType) after its last child: \(names)",
             starters: starters,
             nodeKind: kind,
-            nodeStart: node.position
+            nodeStart: node.position,
+            witnessSource: .children(trailing.map(\.child), owner: kind)
           )
         )
       }
@@ -211,7 +226,9 @@ final class ExpectationWalker {
           source: "\(kind.syntaxType) wrapped by \(wrapper.kind.syntaxType)",
           starters: wrapper.starters,
           nodeKind: wrapper.kind,
-          nodeStart: node.position
+          nodeStart: node.position,
+          witnessSource: wrapper.kind == .sequenceExpr
+            ? .sequenceContinuation : .children(wrapper.children, owner: wrapper.kind)
         )
       )
     }
@@ -230,7 +247,8 @@ final class ExpectationWalker {
           source: "\(parentKind.syntaxType) next element",
           starters: starters,
           nodeKind: parentKind,
-          nodeStart: parent.position
+          nodeStart: parent.position,
+          witnessSource: .kind(parentKind)
         )
       )
     }
@@ -271,7 +289,8 @@ final class ExpectationWalker {
         source: "\(kind.syntaxType) slots: \(names)",
         starters: starters,
         nodeKind: kind,
-        nodeStart: container.position
+        nodeStart: container.position,
+        witnessSource: .children(children, owner: kind)
       )
     ]
   }
