@@ -66,14 +66,32 @@ func check(
   source: String,
   offset: Int
 ) -> OracleVerdict {
-  guard let text = witness.map(joinTokens) ?? representative(of: starter) else {
+  guard var text = witness.map(joinTokens) ?? representative(of: starter) else {
     return .skipped
   }
   var bytes = Array(source.utf8)
+  // When the position touches the previous token, a word would merge with it,
+  // and an operator continuing a sequence needs whitespace on both sides.
+  if offset > 0, let first = text.utf8.first {
+    let previous = bytes[offset - 1]
+    let isSpace = previous == UInt8(ascii: " ") || previous == UInt8(ascii: "\n") || previous == UInt8(ascii: "\t")
+    let isWord = { (c: UInt8) in
+      (c >= UInt8(ascii: "a") && c <= UInt8(ascii: "z")) || (c >= UInt8(ascii: "A") && c <= UInt8(ascii: "Z"))
+        || (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9")) || c == UInt8(ascii: "_") || c == UInt8(ascii: "$")
+    }
+    var isSequenceContinuation = false
+    if case .sequenceContinuation = expectation.witnessSource {
+      isSequenceContinuation = true
+    }
+    if !isSpace && ((isWord(first) && isWord(previous)) || isSequenceContinuation) {
+      text = " " + text
+    }
+  }
   bytes.insert(contentsOf: Array(text.utf8), at: offset)
   let modified = String(decoding: bytes, as: UTF8.self)
   let tree = Parser.parse(source: modified)
-  let position = AbsolutePosition(utf8Offset: offset)
+  // The token written, after the space added before it, if any.
+  let position = AbsolutePosition(utf8Offset: offset + (text.hasPrefix(" ") ? 1 : 0))
 
   guard let token = tree.token(at: position),
     token.positionAfterSkippingLeadingTrivia == position, token.presence == .present
@@ -87,7 +105,7 @@ func check(
     ancestors.append(node)
     current = node.parent
   }
-  let chain = ancestors.prefix(4).map { "\($0.kind)" }.joined(separator: " < ")
+  let chain = ancestors.prefix(4).map { "\($0.kind)@\($0.position.utf8Offset)" }.joined(separator: " < ") + " (expected \(expectation.nodeKind)@\(expectation.nodeStart.utf8Offset))"
   if ancestors.contains(where: { $0.kind == .unexpectedNodes }) {
     return .unexpected(chain)
   }

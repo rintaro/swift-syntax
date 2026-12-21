@@ -58,9 +58,14 @@ func run() throws {
     exit(1)
   }
 
+  if arguments.count >= 3, arguments[1] == "--corpus" {
+    try runCorpus(files: Array(arguments.dropFirst(2)))
+    return
+  }
+
   let isOracle = arguments.count == 3 && arguments[1] == "--oracle"
   guard arguments.count == 2 || isOracle else {
-    print("usage: completion-expectations [--oracle] <file.swift>")
+    print("usage: completion-expectations [--oracle] <file.swift> | --corpus <file.swift>...")
     exit(1)
   }
   let marked = try String(contentsOfFile: arguments.last!, encoding: .utf8)

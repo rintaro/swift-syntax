@@ -51,6 +51,12 @@ let recoveryOnlyKinds: Set<SyntaxNodeKind> = [
   .unexpectedCodeDecl, .missingDecl, .missingExpr, .missingStmt, .missingPattern, .missingType, .missing,
 ]
 
+/// Children that can be present only if an earlier child of the same node is.
+/// The grammar has both as optional children.
+let childPrerequisites: [String: String] = [
+  "additionalTrailingClosures": "trailingClosure"
+]
+
 /// The elements that can follow an expression in a sequence expression.
 let sequenceContinuationKinds: [SyntaxNodeKind] = [
   .binaryOperatorExpr, .assignmentExpr, .unresolvedTernaryExpr, .unresolvedAsExpr, .unresolvedIsExpr, .arrowExpr,
@@ -165,6 +171,14 @@ final class Grammar {
       {
         result.formUnion(starters(of: child, owner: owner))
         index = closeIndex + 1
+        continue
+      }
+      // A child that can't be present without an earlier child, which is
+      // absent here.
+      if let prerequisite = childPrerequisites[child.identifier.text],
+        children[..<index].contains(where: { $0.identifier.text == prerequisite })
+      {
+        index += 1
         continue
       }
       result.formUnion(starters(of: child, owner: owner))
