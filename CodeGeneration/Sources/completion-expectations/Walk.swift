@@ -179,15 +179,44 @@ final class ExpectationWalker {
 
   // MARK: Context
 
-  /// Where the slots of `node` are: the slot holding it, and the conditions
-  /// on the node holding it, e.g. for the base name of a member name.
+  /// Where the slots of `node` are: the slot holding it, or the collection
+  /// it's an element of, the conditions on the node holding it, and the
+  /// choices its enclosing nodes decide.
   private func site(of node: Syntax) -> Site {
-    guard let parent = node.parent else {
-      return .anywhere
+    var held = node
+    if let parent = node.parent, let parentKind = kind(of: parent), grammar.nodes[parentKind]?.collectionNode != nil {
+      held = parent
     }
-    let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id })
-    let heldBy = slot.flatMap { slot in kind(of: parent).map { SlotName($0, slot.child.identifier.text) } }
-    return Site(heldBy: heldBy, conditions: grammar.conditions(on: parent))
+    let conditions = grammar.conditions(on: node)
+    guard let holder = held.parent else {
+      return Site(heldBy: nil, conditions: conditions, selectedChoices: selectedChoices(of: node))
+    }
+    let slot = slots(of: holder)?.first(where: { $0.raw?.id == held.raw.id })
+    let heldBy = slot.flatMap { slot in kind(of: holder).map { SlotName($0, slot.child.identifier.text) } }
+    return Site(
+      heldBy: heldBy,
+      conditions: conditions.union(grammar.conditions(on: holder)),
+      selectedChoices: selectedChoices(of: node)
+    )
+  }
+
+  /// The choices of the slots of `node` that its enclosing nodes decide, e.g.
+  /// the content of a conditional compilation clause in a member block.
+  private func selectedChoices(of node: Syntax) -> [SlotName: String] {
+    guard let kind = kind(of: node) else {
+      return [:]
+    }
+    var result: [SlotName: String] = [:]
+    for rule in grammar.choiceRules where rule.slot.kind == kind {
+      var current: Syntax? = node
+      while let candidate = current, self.kind(of: candidate) != rule.enclosing {
+        current = candidate.parent
+      }
+      if let parentKind = current?.parent.flatMap({ self.kind(of: $0) }), let choice = rule.choices[parentKind] {
+        result[rule.slot] = choice
+      }
+    }
+    return result
   }
 
   /// The starters of a sequence of children of `node`.

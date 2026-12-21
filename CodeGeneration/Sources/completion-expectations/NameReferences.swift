@@ -31,17 +31,22 @@ private let baseName = SlotName(.declReferenceExpr, "baseName")
 private let memberName = SlotName(.memberAccessExpr, "declName")
 
 let nameReferenceAnnotations: [Annotation] = [
-  .excludedChoices(
+  .restrictedStarters(
     baseName,
     heldBy: nil,
-    [.keyword("deinit"), .keyword("subscript"), .token("binaryOperator"), .token("integerLiteral")]
+    .excluding([.keyword("deinit"), .keyword("subscript"), .token("binaryOperator"), .token("integerLiteral")])
   ),
-  .excludedChoices(baseName, heldBy: memberName, [.token("binaryOperator"), .token("dollarIdentifier")]),
-  .excludedChoices(baseName, heldBy: memberName, [.token("integerLiteral")], when: .memberAccessWithoutBase),
-  .excludedChoices(
+  .restrictedStarters(baseName, heldBy: memberName, .excluding([.token("binaryOperator"), .token("dollarIdentifier")])),
+  .restrictedStarters(
+    baseName,
+    heldBy: memberName,
+    .excluding([.token("integerLiteral")]),
+    when: .memberAccessWithoutBase
+  ),
+  .restrictedStarters(
     baseName,
     heldBy: SlotName(.keyPathPropertyComponent, "declName"),
-    [.token("binaryOperator"), .token("dollarIdentifier")]
+    .excluding([.token("binaryOperator"), .token("dollarIdentifier")])
   ),
   .additionalStarters(SlotName(.labeledExpr, "expression"), [.token("binaryOperator"): ["+", ","]]),
 ]

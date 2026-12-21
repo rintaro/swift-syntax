@@ -42,12 +42,15 @@ enum Context: Hashable, CaseIterable {
 }
 
 /// A condition on a node in the tree, for annotations that depend on more than
-/// the slot, e.g. whether a member access has a base.
+/// the slot, e.g. whether a member access has a base. For the starters of a
+/// slot, it's checked on the node with the slot and on the node holding it.
 enum Condition: Hashable, CaseIterable {
   /// A member access without a base, e.g. '.foo'.
   case memberAccessWithoutBase
   /// A 'for' statement with 'case'.
   case forWithCase
+  /// A conditional compilation clause with '#else'.
+  case elseClause
 
   func holds(on node: Syntax) -> Bool {
     switch self {
@@ -55,6 +58,8 @@ enum Condition: Hashable, CaseIterable {
       return node.as(MemberAccessExprSyntax.self).map { $0.base == nil } ?? false
     case .forWithCase:
       return node.as(ForStmtSyntax.self)?.caseKeyword != nil
+    case .elseClause:
+      return node.as(IfConfigClauseSyntax.self)?.poundKeyword.tokenKind == .poundElse
     }
   }
 }
@@ -87,14 +92,33 @@ enum LayoutRule {
   case newlineSeparated(Set<SyntaxNodeKind>)
 }
 
+/// How an annotation restricts the starters of a slot.
+enum Restriction {
+  /// The starters that aren't valid.
+  case excluding(Set<Starter>)
+  /// The only starters that are valid.
+  case only(Set<Starter>)
+}
+
 enum Annotation {
   /// The kinds, in order, don't start a node of their base kind, for the
   /// reason given.
   case kinds([SyntaxNodeKind], KindClass)
-  /// The choices of a token slot that aren't valid where the node is held by
-  /// the slot `heldBy`, or by any slot without its own annotation if `nil`,
-  /// and, if given, where the condition holds on the node holding it.
-  case excludedChoices(SlotName, heldBy: SlotName?, Set<Starter>, when: Condition? = nil)
+  /// Restricts the starters of a slot where the node with the slot is held by
+  /// the slot `heldBy`, or by any slot without restrictions of its own if
+  /// `nil`; an element of a collection is held by the slot holding the
+  /// collection. If given, only in the context, and where the condition holds
+  /// on the node with the slot or on the node holding it.
+  case restrictedStarters(
+    SlotName,
+    heldBy: SlotName?,
+    Restriction,
+    when: Condition? = nil,
+    in: Context? = nil
+  )
+  /// The choice of a slot with node choices, by the kind of the parent of the
+  /// nearest enclosing node of the kind `enclosing`.
+  case choiceByEnclosing(SlotName, enclosing: SyntaxNodeKind, [SyntaxNodeKind: String])
   /// Starters a slot accepts in addition to those of its kind, each the whole
   /// node, with its witness.
   case additionalStarters(SlotName, [Starter: [String]])
@@ -116,6 +140,7 @@ enum Annotation {
 /// All annotations.
 let allAnnotations: [Annotation] =
   generalAnnotations + conditionalCompilationAnnotations + patternAnnotations + nameReferenceAnnotations
+  + declarationAnnotations + statementAnnotations
 
 /// Annotations that aren't about a specific construct.
 private let generalAnnotations: [Annotation] = [

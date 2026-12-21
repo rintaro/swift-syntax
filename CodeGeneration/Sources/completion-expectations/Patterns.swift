@@ -22,6 +22,9 @@
 //
 // Outside matching patterns, pattern expressions aren't expressions either:
 // 'foo(let x)' is an error.
+//
+// A name in a binding pattern is an identifier: `let self = x` is an error,
+// while `if let self` and `case let self` are valid.
 
 import SyntaxSupport
 
@@ -38,5 +41,11 @@ let patternAnnotations: [Annotation] = [
       (SlotName(.forStmt, "pattern"), .forWithCase),
     ],
     boundaries: [.closureExpr, .codeBlock, .memberBlock, .accessorBlock, .sourceFile]
+  ),
+  .restrictedStarters(
+    SlotName(.identifierPattern, "identifier"),
+    heldBy: nil,
+    .excluding([.keyword("self"), .keyword("init"), .keyword("deinit"), .keyword("subscript")]),
+    in: .general
   ),
 ]

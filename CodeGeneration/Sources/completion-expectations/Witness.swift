@@ -251,8 +251,22 @@ final class WitnessGenerator {
     case .node(let kind), .collection(let kind, _, _, _, _):
       // A starter the slot accepts in addition to those of its kind, e.g. an
       // operator reference as a whole argument, is the whole node.
-      if let witness = grammar.additionalStarterWitness(for: starter, slot: SlotName(owner, child.identifier.text)) {
+      let slot = SlotName(owner, child.identifier.text)
+      if let witness = grammar.additionalStarterWitness(for: starter, slot: slot) {
         return witness
+      }
+      // Elements with restrictions of their own in this slot can start with
+      // starters that the elements elsewhere can't, e.g. 'yielding' as a
+      // modifier of an accessor.
+      if case .collection = child.kind, grammar.hasRestrictions(heldBy: slot),
+        let elementChoices = grammar.nodes[kind]?.collectionNode?.elementChoices
+      {
+        return elementChoices.compactMap { element -> [String]? in
+          guard let layout = grammar.nodes[element]?.layoutNode else {
+            return nil
+          }
+          return witness(for: starter, children: layout.nonUnexpectedChildren, owner: element, depth: depth + 1)
+        }.min(by: { $0.count < $1.count })
       }
       return witness(for: starter, kind: kind, depth: depth + 1)
     case .nodeChoices(let choices, _):

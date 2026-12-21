@@ -48,14 +48,17 @@ private let delimiters: [Token: Token] = [
 struct Site {
   let heldBy: SlotName?
   let conditions: Set<Condition>
-  /// Whether the excluded choices of token slots apply.
-  var appliesExclusions = true
+  /// The choices of slots with node choices that the node's enclosing nodes
+  /// decide.
+  var selectedChoices: [SlotName: String] = [:]
+  /// Whether the restrictions of starters apply.
+  var appliesRestrictions = true
 
   /// A node not held by a slot with annotations of its own.
   static let anywhere = Site(heldBy: nil, conditions: [])
-  /// Any choice of a token slot, for spelling a witness, whose starter has
-  /// been decided already.
-  static let unrestricted = Site(heldBy: nil, conditions: [], appliesExclusions: false)
+  /// Any starter of a slot, for spelling a witness, whose starter has been
+  /// decided already, and for validating annotations.
+  static let unrestricted = Site(heldBy: nil, conditions: [], appliesRestrictions: false)
 }
 
 /// The position of an element in a collection.
@@ -74,9 +77,16 @@ final class Grammar {
   /// The elements that can follow an expression in a sequence expression.
   private(set) var sequenceContinuationKinds: [SyntaxNodeKind] = []
   private var kindClasses: [SyntaxNodeKind: KindClass] = [:]
-  private var excludedChoices: [SlotName: [(heldBy: SlotName?, starters: Set<Starter>, when: Condition?)]] = [:]
-  /// The slots that hold a node with excluded choices of their own.
-  private var holdersWithExcludedChoices: Set<SlotName> = []
+  private struct StarterRule {
+    let heldBy: SlotName?
+    let restriction: Restriction
+    let condition: Condition?
+    let context: Context?
+  }
+  private var starterRules: [SlotName: [StarterRule]] = [:]
+  /// The slots that hold a node with restricted starters of their own.
+  private var holdersWithRestrictions: Set<SlotName> = []
+  private(set) var choiceRules: [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
   private var additionalStarters: [SlotName: [Starter: [String]]] = [:]
   private var elementStarters: [SyntaxNodeKind: (first: Set<Starter>, later: Set<Starter>)] = [:]
   private var prerequisites: [String: String] = [:]
@@ -108,12 +118,12 @@ final class Grammar {
     }
     self.nodes = nodes
     self.kindsByName = kindsByName
-    let problems = validate(annotations)
-    precondition(problems.isEmpty, "invalid annotations:\n" + problems.joined(separator: "\n"))
     compile(annotations)
     for context in Context.allCases {
       tables[context] = computeTable(in: context)
     }
+    let problems = validate(annotations)
+    precondition(problems.isEmpty, "invalid annotations:\n" + problems.joined(separator: "\n"))
   }
 
   private func compile(_ annotations: [Annotation]) {
@@ -126,11 +136,13 @@ final class Grammar {
         if kindClass == .sequenceOnly {
           sequenceContinuationKinds += kinds
         }
-      case .excludedChoices(let slot, let heldBy, let starters, let condition):
-        excludedChoices[slot, default: []].append((heldBy, starters, condition))
+      case .restrictedStarters(let slot, let heldBy, let restriction, let condition, let context):
+        starterRules[slot, default: []].append(StarterRule(heldBy: heldBy, restriction: restriction, condition: condition, context: context))
         if let heldBy {
-          holdersWithExcludedChoices.insert(heldBy)
+          holdersWithRestrictions.insert(heldBy)
         }
+      case .choiceByEnclosing(let slot, let enclosing, let choices):
+        choiceRules.append((slot, enclosing, choices))
       case .additionalStarters(let slot, let starters):
         additionalStarters[slot, default: [:]].merge(starters) { $1 }
       case .elementStarters(let kind, let first, let later):
@@ -184,15 +196,38 @@ final class Grammar {
           }
           classes[kind] = kindClass
         }
-      case .excludedChoices(let slot, let heldBy, let excluded, _):
+      case .restrictedStarters(let slot, let heldBy, let restriction, _, _):
         heldBy.map(checkSlot)
         guard let child = child(of: slot) else {
           problems.append("no slot \(slot)")
           continue
         }
-        let choices = self.starters(of: child, owner: slot.kind, in: .general, at: .unrestricted)
-        for starter in excluded.subtracting(choices) {
-          problems.append("\(slot) has no choice \(starter)")
+        let all = Context.allCases.reduce(into: Set<Starter>()) {
+          $0.formUnion(self.starters(of: child, owner: slot.kind, in: $1, at: .unrestricted))
+        }
+        let restricted: Set<Starter>
+        switch restriction {
+        case .excluding(let starters), .only(let starters):
+          restricted = starters
+        }
+        for starter in restricted.subtracting(all) {
+          problems.append("\(slot) has no starter \(starter)")
+        }
+      case .choiceByEnclosing(let slot, let enclosing, let choices):
+        guard case .nodeChoices(let children, _) = child(of: slot)?.kind else {
+          problems.append("\(slot) has no node choices")
+          continue
+        }
+        if nodes[enclosing] == nil {
+          problems.append("no node \(enclosing.syntaxType)")
+        }
+        for (parent, choice) in choices {
+          if nodes[parent] == nil {
+            problems.append("no node \(parent.syntaxType)")
+          }
+          if !children.contains(where: { $0.identifier.text == choice }) {
+            problems.append("\(slot) has no choice \(choice)")
+          }
         }
       case .additionalStarters(let slot, let witnesses):
         checkSlot(slot)
@@ -217,7 +252,9 @@ final class Grammar {
         if nodes[kind] == nil {
           problems.append("no node \(kind.syntaxType)")
         }
-        if witness.first != starter.description {
+        if case .identifier = starter {
+          // Any spelling of an identifier, e.g. an editor placeholder.
+        } else if witness.first != starter.description {
           problems.append("the witness of \(starter) for \(kind.syntaxType) doesn't start with it")
         }
       case .contextSlots(_, let slots, _):
@@ -235,7 +272,7 @@ final class Grammar {
       for child in node.layoutNode?.nonUnexpectedChildren ?? [] {
         if case .node(kind) = child.kind {
           let slot = SlotName(node.kind, child.identifier.text)
-          if !holdersWithExcludedChoices.contains(slot) {
+          if !holdersWithRestrictions.contains(slot) {
             result.append(slot)
           }
         }
@@ -271,6 +308,11 @@ final class Grammar {
       return starters
     }
     return starters.intersection(position == .first ? restriction.first : restriction.later)
+  }
+
+  /// Whether nodes held by the slot have restrictions of their own.
+  func hasRestrictions(heldBy slot: SlotName) -> Bool {
+    holdersWithRestrictions.contains(slot)
   }
 
   /// Whether a collection has at least one element.
@@ -441,20 +483,31 @@ final class Grammar {
   /// The starters of a child of `owner`, where `owner` is at `site`.
   func starters(of child: Child, owner: SyntaxNodeKind, in context: Context, at site: Site) -> Set<Starter> {
     let slot = SlotName(owner, child.identifier.text)
+    let starters: Set<Starter>
     switch child.kind {
     case .node(let kind):
-      // A node with excluded choices of its own in this slot.
-      if holdersWithExcludedChoices.contains(slot), let layout = nodes[kind]?.layoutNode {
-        let site = Site(heldBy: slot, conditions: [])
-        return startersOfSequence(layout.nonUnexpectedChildren, owner: kind, in: context, at: site).0
+      if holdersWithRestrictions.contains(slot) {
+        // A node with restrictions of its own in this slot.
+        starters = startersOfNode(kind, heldBy: slot, in: context)
+      } else {
+        starters = first(of: kind, in: context).union(additionalStarters[slot].map { Set($0.keys) } ?? [])
       }
-      return first(of: kind, in: context).union(additionalStarters[slot].map { Set($0.keys) } ?? [])
     case .nodeChoices(let choices, _):
-      return choices.reduce(into: Set<Starter>()) { $0.formUnion(starters(of: $1, owner: owner, in: context, at: site)) }
+      let selected = site.selectedChoices[slot].map { name in choices.filter { $0.identifier.text == name } } ?? choices
+      starters = selected.reduce(into: Set<Starter>()) {
+        $0.formUnion(self.starters(of: $1, owner: owner, in: context, at: site))
+      }
     case .collection(let kind, _, _, _, _):
-      return first(of: kind, in: context)
+      if holdersWithRestrictions.contains(slot), let elementChoices = nodes[kind]?.collectionNode?.elementChoices {
+        // Elements with restrictions of their own in this slot.
+        starters = elementChoices.reduce(into: Set<Starter>()) {
+          $0.formUnion(startersOfNode($1, heldBy: slot, in: context))
+        }
+      } else {
+        starters = first(of: kind, in: context)
+      }
     case .token(let choices, _, _):
-      let starters = Set(
+      starters = Set(
         choices.map { choice -> Starter in
           switch choice {
           case .keyword(let keyword):
@@ -466,20 +519,45 @@ final class Grammar {
           }
         }
       )
-      return starters.subtracting(excluded(in: slot, at: site))
     }
+    return restricted(starters, in: slot, in: context, at: site)
   }
 
-  /// The excluded choices of a token slot at a site: those for the slot
+  /// The starters of a node of `kind` held by `slot`. A base kind isn't
+  /// restricted by the slot holding it.
+  private func startersOfNode(_ kind: SyntaxNodeKind, heldBy slot: SlotName, in context: Context) -> Set<Starter> {
+    guard let layout = nodes[kind]?.layoutNode else {
+      return first(of: kind, in: context)
+    }
+    let site = Site(heldBy: slot, conditions: [])
+    return startersOfSequence(layout.nonUnexpectedChildren, owner: kind, in: context, at: site).0
+  }
+
+  /// `starters` of a slot with the restrictions at a site: those for the slot
   /// holding the node if it has its own, and otherwise those for any slot.
-  private func excluded(in slot: SlotName, at site: Site) -> Set<Starter> {
-    guard site.appliesExclusions, let rules = excludedChoices[slot] else {
-      return []
+  private func restricted(
+    _ starters: Set<Starter>,
+    in slot: SlotName,
+    in context: Context,
+    at site: Site
+  ) -> Set<Starter> {
+    guard site.appliesRestrictions, let rules = starterRules[slot] else {
+      return starters
     }
     let specific = rules.filter { $0.heldBy != nil && $0.heldBy == site.heldBy }
-    let applicable = specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific
-    return applicable.filter { rule in rule.when.map { site.conditions.contains($0) } ?? true }
-      .reduce(into: Set<Starter>()) { $0.formUnion($1.starters) }
+    let applicable = (specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific).filter { rule in
+      (rule.condition.map { site.conditions.contains($0) } ?? true) && (rule.context.map { $0 == context } ?? true)
+    }
+    var result = starters
+    for rule in applicable {
+      switch rule.restriction {
+      case .excluding(let excluded):
+        result.subtract(excluded)
+      case .only(let allowed):
+        result.formIntersection(allowed)
+      }
+    }
+    return result
   }
 
   func isNullable(_ child: Child, in context: Context) -> Bool {

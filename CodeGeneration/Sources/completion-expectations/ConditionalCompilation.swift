@@ -24,12 +24,25 @@
 //   expression is a postfix `#if` is decided by its first clause: a postfix
 //   member access makes it one, and anything else a separate declaration or
 //   statement. Witnesses spell out the form.
+// - A clause with `#else` has no condition.
+// - A clause holds what the block's context holds: statements in a code
+//   block, members in a member block, cases in a switch, attributes in an
+//   attribute list, and a postfix expression in a postfix `#if`.
 
 import SyntaxSupport
 
 let conditionalCompilationAnnotations: [Annotation] = [
   .elementStarters(.ifConfigClauseList, first: [.token("#if")], later: [.token("#elseif"), .token("#else")]),
   .kinds([.postfixIfConfigExpr], .wrapperOnly),
+  .restrictedStarters(SlotName(.ifConfigClause, "condition"), heldBy: nil, .only([]), when: .elseClause),
+  .choiceByEnclosing(
+    SlotName(.ifConfigClause, "elements"),
+    enclosing: .ifConfigDecl,
+    [
+      .codeBlockItem: "statements", .memberBlockItem: "decls", .switchCaseList: "switchCases",
+      .attributeList: "attributes", .postfixIfConfigExpr: "postfixExpression",
+    ]
+  ),
   .layout(.lineStart([.token("#if"), .token("#elseif"), .token("#else"), .token("#endif")])),
   .witness(.ifConfigDecl, .token("#if"), ["#if", "x", "\n", "#endif"]),
   .witness(.ifConfigClause, .token("#if"), ["#if", "x", "\n"]),
