@@ -190,6 +190,9 @@ final class WitnessGenerator {
   }
 
   private func computeWitness(for starter: Starter, kind: SyntaxNodeKind, depth: Int) -> [String]? {
+    if let witness = conditionalCompilationWitness(for: starter, kind: kind) {
+      return witness
+    }
     if let concrete = grammar.concreteKinds[kind] {
       return concrete.filter { grammar.first[$0, default: []].contains(starter) }
         .compactMap { witness(for: starter, kind: $0, depth: depth + 1) }
@@ -213,6 +216,9 @@ final class WitnessGenerator {
   /// the starter from the first child that can produce it, followed by the
   /// shortest sentences of the required children after it.
   func witness(for starter: Starter, children: [Child], owner: SyntaxNodeKind, depth: Int = 0) -> [String]? {
+    if let witness = conditionalCompilationWitness(for: starter, kind: owner) {
+      return witness
+    }
     for (index, child) in children.enumerated() where child.experimentalFeature == nil {
       if grammar.starters(of: child, owner: owner).contains(starter),
         let head = witness(for: starter, child: child, owner: owner, depth: depth)

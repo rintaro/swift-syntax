@@ -41,6 +41,19 @@ struct Expectation {
   let witnessSource: WitnessSource
 }
 
+extension Expectation {
+  func removing(_ removed: Set<Starter>) -> Expectation {
+    Expectation(
+      kind: kind,
+      source: source,
+      starters: starters.subtracting(removed),
+      nodeKind: nodeKind,
+      nodeStart: nodeStart,
+      witnessSource: witnessSource
+    )
+  }
+}
+
 /// What a starter of an expectation begins.
 enum WitnessSource {
   /// The sequence of children of `owner`.
@@ -130,12 +143,15 @@ final class ExpectationWalker {
     // containing it can't be extended or followed until it is.
     let missing = missingExpectations(boundary)
     if !missing.isEmpty {
-      return missing
+      return applyLineStart(missing, boundary: boundary)
     }
     let atNext = nextSlotExpectations(boundary)
     var result: [Expectation] = []
     guard let previous = boundary.previous else {
-      return merge(result + containerExpectations(container: Syntax(boundary.next.root), boundary: boundary), atNext)
+      return applyLineStart(
+        merge(result + containerExpectations(container: Syntax(boundary.next.root), boundary: boundary), atNext),
+        boundary: boundary
+      )
     }
 
     // Walk up the right spine: the nodes whose last present token is `previous`.
@@ -148,7 +164,16 @@ final class ExpectationWalker {
     if let container = node.parent {
       result += containerExpectations(container: container, boundary: boundary)
     }
-    return merge(result, atNext).filter { !$0.starters.isEmpty }
+    return applyLineStart(merge(result, atNext), boundary: boundary)
+  }
+
+  /// Remove the starters written only at the start of a line if the position
+  /// isn't at one.
+  private func applyLineStart(_ expectations: [Expectation], boundary: Boundary) -> [Expectation] {
+    let isLineStart = boundary.previous == nil || boundary.hasNewlineBefore
+    return expectations.map { expectation in
+      isLineStart ? expectation : expectation.removing(lineStartStarters)
+    }.filter { !$0.starters.isEmpty }
   }
 
   /// `expectations` followed by those of `atNext` for other nodes, e.g. not
@@ -368,6 +393,9 @@ final class ExpectationWalker {
         && boundary.previous?.tokenKind != .semicolon)
     {
       var starters = elementChoices.reduce(into: Set<Starter>()) { $0.formUnion(grammar.first[$1, default: []]) }
+      if let restriction = elementStarterRestrictions[parentKind] {
+        starters.formIntersection(restriction.later)
+      }
       // In a comma-separated collection, the next element needs a comma after
       // the current one first.
       if let separator = slots(of: node)?.first(where: { $0.child.identifier.text == "trailingComma" }),

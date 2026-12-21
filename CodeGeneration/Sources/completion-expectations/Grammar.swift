@@ -97,7 +97,8 @@ final class Grammar {
       // version of 'canImport', so they're context-only too.
       let isInternal = "\(node.kind)".hasPrefix("_")
       if !node.kind.isBase, !foldedOnlyKinds.contains(node.kind), !contextOnlyKinds.contains(node.kind),
-        !sequenceContinuationKinds.contains(node.kind), !recoveryOnlyKinds.contains(node.kind), !isInternal
+        !sequenceContinuationKinds.contains(node.kind), !recoveryOnlyKinds.contains(node.kind), !isInternal,
+        !wrapperOnlyKinds.contains(node.kind)
       {
         concreteKinds[node.base, default: []].append(node.kind)
       }
@@ -144,7 +145,10 @@ final class Grammar {
     if let collection = node.collectionNode {
       // Whether the collection can be empty depends on the child that holds
       // it (see `isNullable`).
-      let starters = collection.elementChoices.reduce(into: Set<Starter>()) { $0.formUnion(first[$1, default: []]) }
+      var starters = collection.elementChoices.reduce(into: Set<Starter>()) { $0.formUnion(first[$1, default: []]) }
+      if let restriction = elementStarterRestrictions[kind] {
+        starters.formIntersection(restriction.first)
+      }
       return (starters, false)
     }
     guard let layout = node.layoutNode else {
