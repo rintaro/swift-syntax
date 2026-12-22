@@ -179,8 +179,7 @@ func runCorpus(files: [String]) throws {
       guard
         let boundary = Boundary(
           tree: snippetTree,
-          offset: AbsolutePosition(utf8Offset: offset),
-          source: Array(snippet.utf8)
+          offset: AbsolutePosition(utf8Offset: offset)
         )
       else {
         noBoundary += 1

@@ -43,7 +43,7 @@ private func markedSource(_ path: String) throws -> (source: String, offset: Int
 private func expectations(_ source: String, offset: Int) throws -> (ExpectationWalker, [Expectation]) {
   let tree = Parser.parse(source: source)
   guard
-    let boundary = Boundary(tree: tree, offset: AbsolutePosition(utf8Offset: offset), source: Array(source.utf8))
+    let boundary = Boundary(tree: tree, offset: AbsolutePosition(utf8Offset: offset))
   else {
     throw ValidationError("the position is in the middle of a token")
   }

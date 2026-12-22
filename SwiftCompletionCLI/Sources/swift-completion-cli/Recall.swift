@@ -159,7 +159,7 @@ func runRecall(files: [String]) throws {
         continue
       }
       let bytes = Array(snippet.utf8)
-      guard let boundary = Boundary(tree: snippetTree, offset: AbsolutePosition(utf8Offset: offset), source: bytes)
+      guard let boundary = Boundary(tree: snippetTree, offset: AbsolutePosition(utf8Offset: offset))
       else {
         continue
       }

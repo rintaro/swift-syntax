@@ -23,7 +23,7 @@ private func contributions(_ markedSource: String) -> (starters: Set<String>, ro
   let (markers, source) = extractMarkers(markedSource)
   let tree = Parser.parse(source: source)
   let position = AbsolutePosition(utf8Offset: markers["1️⃣"]!)
-  guard let boundary = Boundary(tree: tree, offset: position, source: Array(source.utf8)) else {
+  guard let boundary = Boundary(tree: tree, offset: position) else {
     XCTFail("no boundary")
     return ([], [])
   }

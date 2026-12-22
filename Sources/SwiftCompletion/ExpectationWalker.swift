@@ -83,7 +83,7 @@ public struct Boundary {
   /// The position.
   public let position: AbsolutePosition
 
-  public init?(tree: SourceFileSyntax, offset: AbsolutePosition, source: [UInt8]) {
+  public init?(tree: SourceFileSyntax, offset: AbsolutePosition) {
     self.position = offset
     var next: TokenSyntax?
     if let found = tree.token(at: offset) {
@@ -101,11 +101,27 @@ public struct Boundary {
     }
     self.next = next
     self.previous = next.previousToken(viewMode: .sourceAccurate)
-    let triviaStart = previous?.endPositionBeforeTrailingTrivia.utf8Offset ?? 0
-    let trivia = source[triviaStart..<offset.utf8Offset]
-    self.hasTriviaBefore = !trivia.isEmpty
-    self.hasNewlineBefore = trivia.contains(UInt8(ascii: "\n")) || trivia.contains(UInt8(ascii: "\r"))
-    let newlines = String(decoding: trivia, as: UTF8.self).filter(\.isNewline).count
+    self.hasTriviaBefore = offset > (previous?.endPositionBeforeTrailingTrivia ?? tree.position)
+    // The newlines before the position, in the trivia between the tokens: the
+    // previous token's trailing trivia, which only has newlines in multiline
+    // string literals, and the next token's leading trivia, which follows it.
+    // The position can be between two newlines of one piece, e.g. in
+    // 'foo⏎|⏎bar'.
+    var newlines = 0
+    var pieceStart = previous?.endPositionBeforeTrailingTrivia ?? next.position
+    for piece in (previous?.trailingTrivia.pieces ?? []) + next.leadingTrivia.pieces where pieceStart < offset {
+      let length = min(piece.sourceLength.utf8Length, offset.utf8Offset - pieceStart.utf8Offset)
+      switch piece {
+      case .newlines(let count), .carriageReturns(let count):
+        newlines += min(count, length)
+      case .carriageReturnLineFeeds(let count):
+        newlines += min(count, length / 2)
+      default:
+        break
+      }
+      pieceStart += piece.sourceLength
+    }
+    self.hasNewlineBefore = newlines > 0
     self.hasBlankLineBefore = newlines >= 2
   }
 }
