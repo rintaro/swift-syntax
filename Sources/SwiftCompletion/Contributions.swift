@@ -89,6 +89,31 @@ public struct Contribution: Hashable, CustomStringConvertible {
     /// Contextual words that the grammar spells as identifiers.
     case words(Set<String>)
 
+    /// The position of the kind in the order of the contributions of one
+    /// expectation: the order the kinds are declared in, and lookups by the
+    /// order the roles are declared in.
+    var rank: Int {
+      switch self {
+      case .lookup(let role): return Self.lookupRoles.firstIndex(of: role) ?? Self.lookupRoles.count
+      case .members: return 100
+      case .implicitMembers: return 101
+      case .keyPathMembers: return 102
+      case .memberTypes: return 103
+      case .operators: return 104
+      case .callArguments: return 105
+      case .callPattern: return 106
+      case .subscriptPattern: return 107
+      case .overrides: return 108
+      case .words: return 109
+      }
+    }
+
+    /// The roles of lookups, in the order they're declared in.
+    private static let lookupRoles: [IdentifierRole] = [
+      .valueReference, .typeReference, .attributeName, .macroReference, .moduleReference, .statementLabelReference,
+      .precedenceGroupReference, .parameterReference, .platformName,
+    ]
+
     public var description: String {
       func describe(_ node: Syntax) -> String {
         "\(node.kind.syntaxNodeType)@\(node.positionAfterSkippingLeadingTrivia.utf8Offset)"
@@ -151,17 +176,28 @@ extension ExpectationWalker {
   }
 
   /// The completion plan of expectations.
+  ///
+  /// The contributions are in the order of the expectations they come from,
+  /// and those of one expectation in the order of their kinds (see
+  /// `Contribution.Kind.rank`), so the order doesn't depend on the order of
+  /// the starters in a set.
   public func plan(for expectations: [Expectation]) -> CompletionPlan {
     var plan = CompletionPlan()
     var seen = Set<Contribution>()
     var replacedRange: Range<AbsolutePosition>? = nil
+    // The contributions of the expectation being planned.
+    var contributions: [Contribution] = []
     func add(_ kind: Contribution.Kind, _ anchor: CompletionAnchor) {
       let contribution = Contribution(kind: kind, anchor: anchor, replacedRange: replacedRange)
       if seen.insert(contribution).inserted {
-        plan.contributions.append(contribution)
+        contributions.append(contribution)
       }
     }
     for expectation in expectations {
+      defer {
+        plan.contributions += contributions.sorted { ($0.kind.rank, $0.description) < ($1.kind.rank, $1.description) }
+        contributions = []
+      }
       let anchor = expectation.anchor
       replacedRange = expectation.replacedRange
       // A member name: the keywords spelling one, e.g. 'self' of 'x.self',

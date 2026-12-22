@@ -92,6 +92,16 @@ final class ContributionTests: XCTestCase {
     XCTAssertFalse(starters.contains(.keyword(.subscript)))
   }
 
+  /// The contributions of one expectation are in the order of their kinds,
+  /// and lookups in the order of their roles.
+  func testContributionOrder() throws {
+    let kinds = try plan("func f() {\n  1️⃣\n}").contributions.map(\.kind)
+    XCTAssertEqual(
+      kinds,
+      [.lookup(.valueReference), .lookup(.typeReference), .lookup(.moduleReference), .implicitMembers]
+    )
+  }
+
   /// A member name without a base: the members of the contextual type.
   func testImplicitMember() throws {
     let plan = try plan("let x: E = .1️⃣")
