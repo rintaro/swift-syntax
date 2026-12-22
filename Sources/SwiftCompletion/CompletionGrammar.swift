@@ -224,9 +224,7 @@ public final class CompletionGrammar: @unchecked Sendable {
     self.bases = bases
     self.slotPositions = slotPositions
     self.rules = CompiledAnnotations(annotations)
-    for context in CompletionContext.allCases {
-      tables[context] = computeTable(in: context)
-    }
+    computeTables()
   }
 
   // MARK: Kinds and slots
@@ -280,37 +278,52 @@ public final class CompletionGrammar: @unchecked Sendable {
     tables[context]!.concreteKinds[base, default: []]
   }
 
-  private func computeTable(in context: CompletionContext) -> Table {
-    var table = Table()
-    for kind in kinds {
-      if let base = bases[kind], startsBase(kind, in: context) {
-        table.concreteKinds[base, default: []].append(kind)
+  /// Compute FIRST and nullability in every context, as one fixed point: a
+  /// slot starting a context takes FIRST of its node from that context's
+  /// table, e.g. the pattern of a catch item from the matching pattern table,
+  /// while computing the general one.
+  private func computeTables() {
+    for context in CompletionContext.allCases {
+      var table = Table()
+      for kind in kinds {
+        if let base = bases[kind], startsBase(kind, in: context) {
+          table.concreteKinds[base, default: []].append(kind)
+        }
       }
+      tables[context] = table
     }
-    tables[context] = table
     var changed = true
     while changed {
       changed = false
-      for kind in kinds {
-        let (newFirst, newNullable) = computeFirst(of: kind, in: context)
-        if newFirst != tables[context]!.first[.kind(kind), default: []] {
-          tables[context]!.first[.kind(kind)] = newFirst
-          changed = true
-        }
-        if newNullable, !tables[context]!.nullable.contains(kind) {
-          tables[context]!.nullable.insert(kind)
-          changed = true
-        }
-      }
-      for (base, kinds) in tables[context]!.concreteKinds {
-        let newFirst = kinds.reduce(into: Set<CompletionStarter>()) { $0.formUnion(first(of: $1, in: context)) }
-        if newFirst != tables[context]!.first[.base(base), default: []] {
-          tables[context]!.first[.base(base)] = newFirst
-          changed = true
-        }
+      for context in CompletionContext.allCases where updateTable(in: context) {
+        changed = true
       }
     }
-    return tables[context]!
+  }
+
+  /// One iteration of the fixed point in a context, and whether it changed
+  /// the table.
+  private func updateTable(in context: CompletionContext) -> Bool {
+    var changed = false
+    for kind in kinds {
+      let (newFirst, newNullable) = computeFirst(of: kind, in: context)
+      if newFirst != tables[context]!.first[.kind(kind), default: []] {
+        tables[context]!.first[.kind(kind)] = newFirst
+        changed = true
+      }
+      if newNullable, !tables[context]!.nullable.contains(kind) {
+        tables[context]!.nullable.insert(kind)
+        changed = true
+      }
+    }
+    for (base, kinds) in tables[context]!.concreteKinds {
+      let newFirst = kinds.reduce(into: Set<CompletionStarter>()) { $0.formUnion(first(of: $1, in: context)) }
+      if newFirst != tables[context]!.first[.base(base), default: []] {
+        tables[context]!.first[.base(base)] = newFirst
+        changed = true
+      }
+    }
+    return changed
   }
 
   /// Whether nodes of the kind start a node of their base kind in the context.
@@ -394,7 +407,12 @@ public final class CompletionGrammar: @unchecked Sendable {
         continue
       }
       result.formUnion(starters(of: slot, owner: owner, in: context, at: site))
-      if !slot.isOptional && !isNullable(slot.kind, in: context) {
+      if !slot.isOptional,
+        !isNullable(
+          slot.kind,
+          in: slot.property.map { self.context(ofSlot: $0, kind: slot.kind, in: context, at: site) } ?? context
+        )
+      {
         return (result, false)
       }
       index += 1
@@ -429,7 +447,27 @@ public final class CompletionGrammar: @unchecked Sendable {
     if site.isAfterBlankLine && rules.notAfterBlankLineSlots.contains(property) {
       return []
     }
+    let context = self.context(ofSlot: property, kind: slot.kind, in: context, at: site)
     return starters(of: slot.kind, property: property, choice: nil, in: context, at: site)
+  }
+
+  /// The context of the node filling a slot of a node in `context`: the
+  /// context the slot starts, if any; the general context for a node starting
+  /// a context of its own, e.g. a closure in a pattern; and otherwise
+  /// `context`.
+  private func context(
+    ofSlot property: AnySyntaxProperty,
+    kind: GrammarChildKind,
+    in context: CompletionContext,
+    at site: Site
+  ) -> CompletionContext {
+    if let started = self.context(startedBy: property, conditions: site.conditions) {
+      return started
+    }
+    if case .node(.kind(let nodeKind)) = kind, isContextBoundary(nodeKind) {
+      return .general
+    }
+    return context
   }
 
   private func starters(

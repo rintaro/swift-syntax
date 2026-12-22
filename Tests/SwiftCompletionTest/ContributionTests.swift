@@ -80,6 +80,17 @@ final class ContributionTests: XCTestCase {
     XCTAssertTrue(plan.contributions.contains { $0.kind == .implicitMembers })
   }
 
+  /// The patterns of a catch clause are matching patterns, also before the
+  /// clause has an item, and after an item: values and members of the
+  /// contextual type, as after 'case'.
+  func testMatchingPatterns() throws {
+    for source in ["do {} catch 1️⃣ {}", "do {} catch E.a, 1️⃣ {}", "switch x {\ncase 1️⃣\n}"] {
+      let plan = try plan(source)
+      XCTAssertTrue(plan.contributions.contains { $0.kind == .lookup(.valueReference) }, source)
+      XCTAssertTrue(plan.contributions.contains { $0.kind == .implicitMembers }, source)
+    }
+  }
+
   /// The start of a member: overrides in the type.
   func testMemberStart() throws {
     let plan = try plan(
