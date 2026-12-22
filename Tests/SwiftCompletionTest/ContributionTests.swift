@@ -74,6 +74,24 @@ final class ContributionTests: XCTestCase {
     XCTAssertFalse(plan.contributions.contains { $0.kind == .lookup(.valueReference) })
   }
 
+  /// The keywords spelling a member name, e.g. 'self' and 'init', are members
+  /// of the base, not keywords; 'deinit' and 'subscript' after '.' are
+  /// identifiers, which the members cover.
+  func testKeywordsAsMemberNames() throws {
+    for source in ["sa.1️⃣", "let x: P = .1️⃣", "let k = \\A.1️⃣"] {
+      let plan = try plan(source)
+      XCTAssertTrue(plan.keywords.isEmpty, "\(source): \(plan.keywords)")
+    }
+    let walker = ExpectationWalker()
+    let (markers, source) = extractMarkers("sa.1️⃣")
+    let boundary = try XCTUnwrap(
+      Boundary(tree: Parser.parse(source: source), offset: AbsolutePosition(utf8Offset: markers["1️⃣"]!))
+    )
+    let starters = walker.expectations(at: boundary).flatMap(\.starters)
+    XCTAssertFalse(starters.contains(.keyword(.deinit)))
+    XCTAssertFalse(starters.contains(.keyword(.subscript)))
+  }
+
   /// A member name without a base: the members of the contextual type.
   func testImplicitMember() throws {
     let plan = try plan("let x: E = .1️⃣")

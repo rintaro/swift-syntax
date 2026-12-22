@@ -92,6 +92,7 @@ enum Annotation: Sendable {
     heldBy: AnySyntaxProperty?,
     Restriction,
     when: CompletionCondition? = nil,
+    unless: CompletionCondition? = nil,
     in: CompletionContext? = nil
   )
   /// The choice of a slot with node choices, by the kind of the parent of the
@@ -215,6 +216,9 @@ struct CompiledAnnotations {
     let heldBy: AnySyntaxProperty?
     let restriction: Restriction
     let condition: CompletionCondition?
+    /// A condition where the rule doesn't apply, which doesn't hold where no
+    /// node is known, e.g. in the derivation of FIRST.
+    let exception: CompletionCondition?
     let context: CompletionContext?
   }
 
@@ -261,9 +265,15 @@ struct CompiledAnnotations {
         if kindClass == .sequenceOnly {
           sequenceContinuationKinds += kinds
         }
-      case .restrictedStarters(let slot, let heldBy, let restriction, let condition, let context):
+      case .restrictedStarters(let slot, let heldBy, let restriction, let condition, let exception, let context):
         starterRules[slot, default: []].append(
-          StarterRule(heldBy: heldBy, restriction: restriction, condition: condition, context: context)
+          StarterRule(
+            heldBy: heldBy,
+            restriction: restriction,
+            condition: condition,
+            exception: exception,
+            context: context
+          )
         )
         if let heldBy {
           holdersWithRestrictions.insert(heldBy)

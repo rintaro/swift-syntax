@@ -31,6 +31,30 @@
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
 let expressionAnnotations: [Annotation] = [
+  // In an expression, the parser doesn't start a type with a specifier, e.g.
+  // 'sending x' is two identifiers, except after 'as' and 'is', where it
+  // parses a type.
+  .restrictedStarters(
+    RestrictedSlot(TypeExprSyntax.layout[.type]),
+    heldBy: nil,
+    .excluding([
+      .keyword(.sending), .keyword(.borrowing), .keyword(.consuming), .keyword(.isolated), .keyword(.nonisolated),
+      .keyword(._const), .keyword(.__owned), .keyword(.__shared),
+    ]),
+    unless: .typeOperand
+  ),
+  // '_move' and '_borrow' are identifiers without the experimental features
+  // that spell 'consume' and 'borrow' with them.
+  .restrictedStarters(
+    RestrictedSlot(ConsumeExprSyntax.layout[.consumeKeyword]),
+    heldBy: nil,
+    .excluding([.keyword(._move)])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(BorrowExprSyntax.layout[.borrowKeyword]),
+    heldBy: nil,
+    .excluding([.keyword(._borrow)])
+  ),
   // 'rethrows' is only an effect of a function declaration: a function type,
   // an arrow expression, a closure signature and an accessor have 'throws'.
   .restrictedStarters(
@@ -76,10 +100,15 @@ let expressionAnnotations: [Annotation] = [
     .only([.token(.integerLiteral), .token(.prefixOperator)])
   ),
   // An attribute name is a type, but not one starting with '@', 'inout',
-  // 'repeat' or a prefix operator.
+  // 'repeat' or a prefix operator. The parser takes a type specifier, 'some',
+  // 'any' and 'each' after '@' as the name of an attribute, e.g. '@sending'.
   .restrictedStarters(
     RestrictedSlot(AttributeSyntax.layout[.attributeName]),
     heldBy: nil,
-    .excluding([.token(.atSign), .keyword(.`inout`), .keyword(.`repeat`), .token(.prefixOperator)])
+    .excluding([
+      .token(.atSign), .keyword(.`inout`), .keyword(.`repeat`), .token(.prefixOperator), .keyword(.sending),
+      .keyword(.borrowing), .keyword(.consuming), .keyword(.isolated), .keyword(.nonisolated), .keyword(._const),
+      .keyword(.__owned), .keyword(.__shared), .keyword(.some), .keyword(.any), .keyword(.each),
+    ])
   ),
 ]

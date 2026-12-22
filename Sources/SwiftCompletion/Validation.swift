@@ -56,7 +56,7 @@ extension CompletionGrammar {
           }
           classes[kind] = kindClass
         }
-      case .restrictedStarters(let restricted, let heldBy, let restriction, _, _):
+      case .restrictedStarters(let restricted, let heldBy, let restriction, _, _, _):
         heldBy.map(check)
         guard let slot = slot(restricted.property), let position = position(of: restricted.property) else {
           problems.append("\(restricted.property) isn't a slot of the grammar")

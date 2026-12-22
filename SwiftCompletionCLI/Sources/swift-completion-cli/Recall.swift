@@ -49,29 +49,6 @@ private func isWordByte(_ c: UInt8) -> Bool {
     || (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9")) || c == UInt8(ascii: "_") || c == UInt8(ascii: "$")
 }
 
-/// Whether the parser took `token` as the starter: a keyword as a keyword, not
-/// as an identifier, and an identifier as an identifier.
-private func isTaken(_ token: TokenSyntax, as starter: CompletionStarter) -> Bool {
-  switch (starter, token.tokenKind) {
-  case (.keyword, .keyword), (.identifier, .identifier):
-    return true
-  case (.keyword, _), (.identifier, _), (.token, .keyword), (.token, .identifier):
-    return false
-  case (.token, let kind):
-    let name = starter.description
-    // A token without a fixed spelling as that kind, e.g. a float literal not
-    // as the integer literal of 'x.1.0', and punctuation as itself, not as an
-    // operator, e.g. '&' of an in-out expression not in 'x&y'.
-    if name.first?.isLetter ?? false {
-      return "\(kind)".hasPrefix(name)
-    }
-    switch kind {
-    case .binaryOperator, .prefixOperator, .postfixOperator: return false
-    default: return token.text == name
-    }
-  }
-}
-
 /// Whether `text` written at `offset` parses with its first token present, taken
 /// as `starter` and not in unexpected nodes, without more errors than
 /// `baseline`. The text is an insertion into the tree of `source`, which the

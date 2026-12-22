@@ -209,6 +209,7 @@ func runCorpus(files: [String]) throws {
           case .misplaced: kind = "misplaced"
           case .unexpected: kind = "unexpected"
           case .notAToken: kind = "not a token"
+          case .takenAs: kind = "taken as another kind"
           }
           if isRecovery { checked.recovery += 1 } else { checked.clean += 1 }
           let replacing = expectation.replacedRange == nil ? "" : ", replacing"

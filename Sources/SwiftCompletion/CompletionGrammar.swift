@@ -143,6 +143,9 @@ public enum CompletionCondition: CaseIterable, Sendable {
   case forWithCase
   /// A conditional compilation clause with '#else'.
   case elseClause
+  /// A type expression after 'as' or 'is' in a sequence expression, where
+  /// the parser parses a type, not an expression.
+  case typeOperand
 
   func holds(on node: Syntax) -> Bool {
     switch self {
@@ -152,6 +155,15 @@ public enum CompletionCondition: CaseIterable, Sendable {
       return node.as(ForStmtSyntax.self)?.caseKeyword != nil
     case .elseClause:
       return node.as(IfConfigClauseSyntax.self)?.poundKeyword.tokenKind == .poundElse
+    case .typeOperand:
+      guard node.kind == .typeExpr, let list = node.parent, list.kind == .exprList else {
+        return false
+      }
+      let elements = Array(list.children(viewMode: .sourceAccurate))
+      guard let index = elements.firstIndex(where: { $0.id == node.id }), index > 0 else {
+        return false
+      }
+      return [.unresolvedAsExpr, .unresolvedIsExpr].contains(elements[index - 1].kind)
     }
   }
 }
@@ -547,7 +559,9 @@ public final class CompletionGrammar: @unchecked Sendable {
     }
     let specific = rules.filter { $0.heldBy != nil && $0.heldBy == site.heldBy }
     let applicable = (specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific).filter { rule in
-      (rule.condition.map { site.conditions.contains($0) } ?? true) && (rule.context.map { $0 == context } ?? true)
+      (rule.condition.map { site.conditions.contains($0) } ?? true)
+        && (rule.exception.map { !site.conditions.contains($0) } ?? true)
+        && (rule.context.map { $0 == context } ?? true)
     }
     var result = starters
     for rule in applicable {

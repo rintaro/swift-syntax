@@ -174,6 +174,7 @@ func runTestExpectations(files: [String]) throws {
       for token in plan.tokens where ["?", "!"].contains(token.starter.description) {
         offered.insert(.postfix(token.starter.description))
       }
+      let memberKeywords: [Family] = ["Type", "Protocol", "self", "init"].map { .keyword($0) }
       for contribution in plan.contributions {
         switch contribution.kind {
         case .lookup(.moduleReference):
@@ -186,15 +187,16 @@ func runTestExpectations(files: [String]) throws {
           if case .wrap = contribution.anchor {
             offered.insert(.dotMember)
           } else {
-            // A member name: 'Type' and 'Protocol' of a metatype are members.
-            offered.formUnion([.reference, .keyword("Type"), .keyword("Protocol")])
+            // A member name: 'Type' and 'Protocol' of a metatype, 'self' and
+            // 'init' are members.
+            offered.formUnion(memberKeywords + [.reference])
           }
         case .implicitMembers:
-          offered.formUnion([.dotMember, .reference, .keyword("Type"), .keyword("Protocol")])
+          offered.formUnion(memberKeywords + [.dotMember, .reference])
         case .memberTypes:
           offered.formUnion([.reference, .keyword("Type"), .keyword("Protocol")])
         case .keyPathMembers:
-          offered.insert(.reference)
+          offered.formUnion(memberKeywords + [.reference])
         case .operators:
           offered.insert(.postfix("binaryOperator"))
         case .callPattern:

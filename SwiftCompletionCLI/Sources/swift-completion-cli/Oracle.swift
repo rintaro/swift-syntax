@@ -28,6 +28,9 @@ enum OracleVerdict {
   case unexpected(String)
   /// The representative didn't lex as a token starting at the position.
   case notAToken(String)
+  /// The parser took the token as another kind, e.g. a keyword after '.' as
+  /// an identifier.
+  case takenAs(String)
   /// There is no representative spelling for the starter.
   case skipped
 }
@@ -47,19 +50,23 @@ func check(
   let replaced =
     expectation.replacedRange.map { $0.lowerBound.utf8Offset..<$0.upperBound.utf8Offset } ?? offset..<offset
   let offset = replaced.lowerBound
+  let isWord = { (c: UInt8) in
+    (c >= UInt8(ascii: "a") && c <= UInt8(ascii: "z")) || (c >= UInt8(ascii: "A") && c <= UInt8(ascii: "Z"))
+      || (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9")) || c == UInt8(ascii: "_") || c == UInt8(ascii: "$")
+  }
   // When the position touches the previous token, a word would merge with it,
   // and an operator continuing a sequence needs whitespace on both sides.
   if offset > 0, let first = text.utf8.first {
     let previous = bytes[offset - 1]
     let isSpace = previous == UInt8(ascii: " ") || previous == UInt8(ascii: "\n") || previous == UInt8(ascii: "\t")
-    let isWord = { (c: UInt8) in
-      (c >= UInt8(ascii: "a") && c <= UInt8(ascii: "z")) || (c >= UInt8(ascii: "A") && c <= UInt8(ascii: "Z"))
-        || (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9")) || c == UInt8(ascii: "_") || c == UInt8(ascii: "$")
-    }
     let isSequenceContinuation = expectation.continuesSequence
     if !isSpace && ((isWord(first) && isWord(previous)) || isSequenceContinuation) {
       text = " " + text
     }
+  }
+  // Likewise with the next token, e.g. 'self' written before 'x' in 'f(|x)'.
+  if replaced.upperBound < bytes.count, let last = text.utf8.last, isWord(last), isWord(bytes[replaced.upperBound]) {
+    text += " "
   }
   bytes.replaceSubrange(replaced, with: Array(text.utf8))
   let modified = String(decoding: bytes, as: UTF8.self)
@@ -71,6 +78,10 @@ func check(
     token.positionAfterSkippingLeadingTrivia == position, token.presence == .present
   else {
     return .notAToken(tree.token(at: position).map { "\($0.tokenKind)" } ?? "no token")
+  }
+
+  guard isTaken(token, as: starter) else {
+    return .takenAs("\(token.tokenKind)")
   }
 
   var ancestors: [Syntax] = []
@@ -90,6 +101,29 @@ func check(
     return .accepted
   }
   return .misplaced(chain)
+}
+
+/// Whether the parser took `token` as the starter: a keyword as a keyword, not
+/// as an identifier, and an identifier as an identifier.
+func isTaken(_ token: TokenSyntax, as starter: CompletionStarter) -> Bool {
+  switch (starter, token.tokenKind) {
+  case (.keyword, .keyword), (.identifier, .identifier):
+    return true
+  case (.keyword, _), (.identifier, _), (.token, .keyword), (.token, .identifier):
+    return false
+  case (.token, let kind):
+    let name = starter.description
+    // A token without a fixed spelling as that kind, e.g. a float literal not
+    // as the integer literal of 'x.1.0', and punctuation as itself, not as an
+    // operator, e.g. '&' of an in-out expression not in 'x&y'.
+    if name.first?.isLetter ?? false {
+      return "\(kind)".hasPrefix(name)
+    }
+    switch kind {
+    case .binaryOperator, .prefixOperator, .postfixOperator: return false
+    default: return token.text == name
+    }
+  }
 }
 
 /// The witness generators for each variant of the alternative witnesses.
@@ -140,6 +174,8 @@ func runOracle(expectations: [Expectation], source: String, offset: Int) {
         failures.append("\(starter) as \(written): misplaced in \(chain)")
       case .unexpected(let chain):
         failures.append("\(starter) as \(written): unexpected in \(chain)")
+      case .takenAs(let found):
+        failures.append("\(starter) as \(written): taken as \(found)")
       case .notAToken(let found):
         failures.append("\(starter) as \(written): not a token at the position (found \(found))")
       case .skipped:

@@ -827,7 +827,7 @@ public final class ExpectationWalker {
       let operand = parent.children(viewMode: .sourceAccurate).first(where: { $0.position >= node.endPosition })
     {
       let operandKind: GrammarNodeKind =
-        kind == .unresolvedAsExpr || kind == .unresolvedIsExpr ? .kind(.typeExpr) : .base(.expr)
+        kind == .unresolvedAsExpr || kind == .unresolvedIsExpr ? .base(.type) : .base(.expr)
       result.append(
         Expectation(
           kind: .insert,

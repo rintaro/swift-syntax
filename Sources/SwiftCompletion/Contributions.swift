@@ -62,11 +62,15 @@ public struct Contribution: Hashable, CustomStringConvertible {
     /// types, macros, attributes, modules, precedence groups, statement
     /// labels, parameters, platforms.
     case lookup(IdentifierRole)
-    /// Members of the type of `base`, after a '.' or as a member name.
+    /// Members of the type of `base`, after a '.' or as a member name. As a
+    /// member name, they include the keywords spelling one, e.g. `self`, and
+    /// `init` of a metatype, which the type decides.
     case members(base: Syntax)
-    /// Members of the contextual type, e.g. after '.' without a base.
+    /// Members of the contextual type, e.g. after '.' without a base,
+    /// including the keywords spelling one, e.g. `.init`.
     case implicitMembers
-    /// Members of the root or value type of a key path.
+    /// Members of the root or value type of a key path, including the
+    /// keywords spelling one, e.g. `\.self`.
     case keyPathMembers
     /// Member types of the type `base`.
     case memberTypes(base: Syntax)
@@ -160,8 +164,18 @@ extension ExpectationWalker {
     for expectation in expectations {
       let anchor = expectation.anchor
       replacedRange = expectation.replacedRange
+      // A member name: the keywords spelling one, e.g. 'self' of 'x.self',
+      // are members, which the member contribution offers for the type.
+      let isMemberName = expectation.starters.contains { starter in
+        switch role(of: starter, in: expectation) {
+        case .memberReference, .implicitMemberReference, .keyPathMemberReference: return true
+        default: return false
+        }
+      }
       for starter in expectation.starters {
         switch starter {
+        case .keyword(let keyword) where isMemberName && grammar.isMemberNameKeyword(keyword):
+          continue
         case .keyword(let keyword):
           // Underscored keywords are legacy or internal spellings.
           if !String(syntaxText: keyword.defaultText).hasPrefix("_") {
@@ -264,5 +278,19 @@ extension ExpectationWalker {
       }
     }
     return nil
+  }
+}
+
+extension CompletionGrammar {
+  /// Whether the keyword can spell the name of a name reference, e.g. `self`
+  /// and `init`.
+  func isMemberNameKeyword(_ keyword: Keyword) -> Bool {
+    let baseName = DeclReferenceExprSyntax.layout[.baseName]
+    guard let slot = layout(of: .declReferenceExpr)?.first(where: { $0.property == baseName }),
+      case .token(let choices) = slot.kind
+    else {
+      return false
+    }
+    return choices.contains(.keyword(keyword))
   }
 }

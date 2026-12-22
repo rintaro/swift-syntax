@@ -40,8 +40,16 @@ let nameReferenceAnnotations: [Annotation] = [
     .excluding([.keyword(.`deinit`), .keyword(.`subscript`), .token(.binaryOperator), .token(.integerLiteral)])
   ),
   // A member name isn't '$0' ('x.$0' is an error), nor an operator, which the
-  // lexer reads together with the '.' as a postfix operator ('Int.+').
-  .restrictedStarters(baseName, heldBy: memberName, .excluding([.token(.binaryOperator), .token(.dollarIdentifier)])),
+  // lexer reads together with the '.' as a postfix operator ('Int.+'). After
+  // '.', 'deinit' and 'subscript' are identifiers, member names spelled like
+  // the keywords, which the identifier covers.
+  .restrictedStarters(
+    baseName,
+    heldBy: memberName,
+    .excluding([
+      .token(.binaryOperator), .token(.dollarIdentifier), .keyword(.`deinit`), .keyword(.`subscript`),
+    ])
+  ),
   // An integer literal is a member name only with a base: 'x.1' is a tuple
   // element, '.1' an invalid floating point literal.
   .restrictedStarters(
@@ -55,7 +63,9 @@ let nameReferenceAnnotations: [Annotation] = [
   .restrictedStarters(
     baseName,
     heldBy: KeyPathPropertyComponentSyntax.layout[.declName],
-    .excluding([.token(.binaryOperator), .token(.dollarIdentifier)])
+    .excluding([
+      .token(.binaryOperator), .token(.dollarIdentifier), .keyword(.`deinit`), .keyword(.`subscript`),
+    ])
   ),
   // An operator is a reference as a whole argument or tuple element: 'foo(+)',
   // '(+)', not 'let f = +' or '[+, -]'.
