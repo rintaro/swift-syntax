@@ -89,6 +89,7 @@ final class Grammar {
   /// The slots that hold a node with restricted starters of their own.
   private var holdersWithRestrictions: Set<SlotName> = []
   private var roleRules: [SlotName: [(heldBy: SlotName?, role: IdentifierRole, condition: Condition?)]] = [:]
+  private var readings: [SyntaxNodeKind: [(kind: SyntaxNodeKind, after: String)]] = [:]
   private var wrapperRules: [SyntaxNodeKind: (only: Set<SyntaxNodeKind>, unless: Condition?)] = [:]
   private(set) var choiceRules: [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
   private var additionalStarters: [SlotName: [Starter: [[String]]]] = [:]
@@ -153,6 +154,8 @@ final class Grammar {
         choiceRules.append((slot, enclosing, choices))
       case .wraps(let wrapper, let only, let condition):
         wrapperRules[wrapper] = (only, condition)
+      case .readAs(let kind, let other, let after):
+        readings[kind, default: []].append((other, after))
       case .identifierRole(let slot, let role, let heldBy, let condition):
         roleRules[slot, default: []].append((heldBy, role, condition))
       case .additionalStarters(let slot, let starters):
@@ -273,6 +276,11 @@ final class Grammar {
           problems.append("\(slot) isn't an identifier slot")
           continue
         }
+      case .readAs(let kind, let other, let after):
+        if nodes[kind] == nil {
+          problems.append("no node \(kind.syntaxType)")
+        }
+        checkSlot(SlotName(other, after))
       case .wraps(let wrapper, let only, _):
         for kind in [wrapper] + Array(only) where nodes[kind] == nil {
           problems.append("no node \(kind.syntaxType)")
@@ -389,6 +397,19 @@ final class Grammar {
     // A rule with a condition that holds takes precedence.
     return applicable.first { rule in rule.condition.map { site?.conditions.contains($0) ?? false } ?? false }?.role
       ?? applicable.first { $0.condition == nil }?.role
+  }
+
+  /// The kinds a node of `kind` can be read as when more text follows, with
+  /// their children after the node's tokens.
+  func readings(of kind: SyntaxNodeKind) -> [(kind: SyntaxNodeKind, children: [Child])] {
+    readings[kind, default: []].compactMap { reading in
+      guard let children = nodes[reading.kind]?.layoutNode?.nonUnexpectedChildren,
+        let index = children.firstIndex(where: { $0.identifier.text == reading.after })
+      else {
+        return nil
+      }
+      return (reading.kind, Array(children[(index + 1)...]))
+    }
   }
 
   /// Whether nodes held by the slot have restrictions of their own.

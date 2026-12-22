@@ -24,6 +24,8 @@ import SyntaxSupport
 struct Marker {
   let name: String
   let offset: Int
+  /// The check prefixes of the '?check=' query, if any.
+  var checks: [String] = []
 }
 
 /// Remove the '#^NAME^#' markers (with an optional '?query') from `text`, and
@@ -43,8 +45,13 @@ func removeMarkers(_ text: String) -> (String, [Marker]) {
       }
       if end + 1 < bytes.count, bytes[end] == UInt8(ascii: "^"), bytes[end + 1] == UInt8(ascii: "#") {
         let inner = String(decoding: bytes[(index + 2)..<end], as: UTF8.self)
-        let name = inner.split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
-        markers.append(Marker(name: name, offset: output.count))
+        let parts = inner.split(separator: "?", maxSplits: 1)
+        let name = parts.first.map(String.init) ?? ""
+        let checks = parts.count > 1
+          ? parts[1].split(separator: ";").compactMap { item -> String? in
+            item.hasPrefix("check=") ? String(item.dropFirst("check=".count)) : nil
+          } : []
+        markers.append(Marker(name: name, offset: output.count, checks: checks))
         index = end + 2
         continue
       }

@@ -478,8 +478,11 @@ final class ExpectationWalker {
       }
       // The other choices of the slot, which the parser decided by the missing
       // node, e.g. an optional or subscript component instead of the missing
-      // property name of '\Person.'.
-      if case .nodeChoices = slots[index].child.kind {
+      // property name of '\Person.'. Only for a node that is all missing, not
+      // e.g. a declaration with a missing attribute name.
+      if case .nodeChoices = slots[index].child.kind,
+        current.tokens(viewMode: .all).allSatisfy({ $0.presence == .missing })
+      {
         result.append(
           Expectation(
             kind: .missing,
@@ -571,6 +574,9 @@ final class ExpectationWalker {
               site: slot == nil ? nil : site(of: owner)
             )
           )
+          // The empty slots before the missing node, e.g. the label of the
+          // argument whose expression is missing in 'f(a: 1, |, b: 2)'.
+          result += emptySlotsBefore(parent, boundary: boundary)
         } else if let slots = slots(of: parent), let index = slots.firstIndex(where: { $0.raw?.id == current.raw.id }) {
           // The empty slots right before the missing token can be written
           // first, e.g. the elements before the missing ']' of '[x, '.
@@ -682,6 +688,22 @@ final class ExpectationWalker {
           nodeStart: wrapper.kind == .sequenceExpr ? (spineSequence ?? node).position : node.position,
           witnessSource: wrapper.kind == .sequenceExpr
             ? .sequenceContinuation : .children(wrapper.children, owner: wrapper.kind)
+        )
+      )
+    }
+
+    // Other kinds the node can be read as, e.g. a tuple type as the parameters
+    // of a function type.
+    for reading in grammar.readings(of: kind) {
+      let (starters, _) = grammar.startersOfSequence(reading.children, owner: reading.kind, in: context, at: .anywhere)
+      result.append(
+        Expectation(
+          kind: .extend,
+          source: "\(kind.syntaxType) read as \(reading.kind.syntaxType)",
+          starters: starters,
+          nodeKind: reading.kind,
+          nodeStart: node.position,
+          witnessSource: .children(reading.children, owner: reading.kind)
         )
       )
     }

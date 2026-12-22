@@ -126,6 +126,10 @@ enum Annotation {
   /// `heldBy`, or by any slot without a role of its own if `nil`, and where
   /// the condition holds on the node holding it, if given.
   case identifierRole(SlotName, IdentifierRole, heldBy: SlotName?, when: Condition? = nil)
+  /// A node of the kind, followed by more text, is read as a node of the
+  /// other kind with the same tokens up to its child `after`, e.g. a tuple
+  /// type followed by '->' as the parameters of a function type.
+  case readAs(SyntaxNodeKind, as: SyntaxNodeKind, after: String)
   /// The wrapper only wraps nodes of the kinds, and not where the condition
   /// holds on the wrapped node, if given.
   case wraps(SyntaxNodeKind, only: Set<SyntaxNodeKind>, unless: Condition? = nil)

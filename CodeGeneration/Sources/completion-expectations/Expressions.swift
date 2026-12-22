@@ -25,6 +25,9 @@
 //   `N == -3`, but not `T == "a"`.
 // - Generic arguments follow a name: `foo<Int>`, `self<Int>`, `a.b<Int>`,
 //   but not `foo()<Int>`, `super<Int>` or `.foo<Int>`.
+// - A tuple type followed by effects or '->' is the parameters of a function
+//   type: '(Int) async -> Int'.
+// - So is a generic argument: `Vector<3, Int>`, `Foo<-1>`, not `Foo<"a">`.
 // - An attribute name is a type, but not one starting with `@`, `inout`,
 //   `repeat` or a prefix operator.
 
@@ -43,11 +46,18 @@ let expressionAnnotations: [Annotation] = [
     .excluding([.keyword("throws"), .token("->"), .keyword("in")])
   ),
   .wraps(.genericSpecializationExpr, only: [.declReferenceExpr, .memberAccessExpr], unless: .memberAccessWithoutBase),
+  .readAs(.tupleType, as: .functionType, after: "rightParen"),
   .witness(.declNameArguments, .token("("), ["(", "x", ":", ")"]),
   .witness(.suppressedType, .token("prefixOperator"), ["~", "x"]),
   // The choice "expr" of 'leftType' and 'rightType'.
   .restrictedStarters(
     SlotName(.sameTypeRequirement, "expr"),
+    heldBy: nil,
+    .only([.token("integerLiteral"), .token("prefixOperator")])
+  ),
+  // The choice "expr" of the argument.
+  .restrictedStarters(
+    SlotName(.genericArgument, "expr"),
     heldBy: nil,
     .only([.token("integerLiteral"), .token("prefixOperator")])
   ),
