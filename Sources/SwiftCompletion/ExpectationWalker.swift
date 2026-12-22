@@ -129,7 +129,6 @@ private struct Slot {
   }
 }
 
-
 public final class ExpectationWalker {
   let grammar: CompletionGrammar
   /// The context of the position being walked.
@@ -218,7 +217,8 @@ public final class ExpectationWalker {
       switch kind {
       // A node of the identifier's kind, or of its base kind, e.g. the type of
       // an attribute name.
-      case .node(let nodeKind): return nodeKind == .kind(owner) || grammar.base(of: owner).map { nodeKind == .base($0) } ?? false
+      case .node(let nodeKind):
+        return nodeKind == .kind(owner) || grammar.base(of: owner).map { nodeKind == .base($0) } ?? false
       case .choices(let choices): return choices.contains(where: holds)
       default: return false
       }
@@ -503,7 +503,8 @@ public final class ExpectationWalker {
         result.append(
           Expectation(
             kind: .missing,
-            source: "\(grammar.name(of: kind)).\(children.map(grammar.slotName).joined(separator: ", ")) before the missing node",
+            source:
+              "\(grammar.name(of: kind)).\(children.map(grammar.slotName).joined(separator: ", ")) before the missing node",
             starters: starters(of: children, in: owner, kind: kind),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
@@ -548,7 +549,9 @@ public final class ExpectationWalker {
       // The parser's recovery can put a present token in unexpected nodes and
       // add a missing token of the same kind after them, e.g. the '.' of 'foo.'
       // at the end of a line. The token is already written.
-      if current.presence == .missing, !isRecoveredTwin(current, boundary: boundary), let parent = current.parent, let kind = kind(of: parent) {
+      if current.presence == .missing, !isRecoveredTwin(current, boundary: boundary), let parent = current.parent,
+        let kind = kind(of: parent)
+      {
         if let base = grammar.base(of: kind), grammar.rules.missingKinds.contains(kind) {
           // A node written in place of the missing node becomes part of the
           // missing node's parent.
@@ -647,7 +650,9 @@ public final class ExpectationWalker {
     // A sequence expression isn't wrapped: its last operand is. Nor is an
     // operator in a sequence, e.g. the '+' of '1 +', which an operand follows.
     let wrappers =
-      kind != .sequenceExpr && !grammar.rules.sequenceContinuationKinds.contains(kind) && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(
+      kind != .sequenceExpr && !grammar.rules.sequenceContinuationKinds.contains(kind)
+        && slotAcceptsBase(of: node, kind: kind)
+      ? grammar.wrappers(
         of: kind,
         in: context,
         conditions: holdingConditions(on: node),
@@ -663,7 +668,9 @@ public final class ExpectationWalker {
     var spineSequence: Syntax? = enclosingSequence
     if spineSequence == nil {
       var current = node
-      while let parent = current.parent, parent.lastToken(viewMode: .sourceAccurate)?.id == node.lastToken(viewMode: .sourceAccurate)?.id {
+      while let parent = current.parent,
+        parent.lastToken(viewMode: .sourceAccurate)?.id == node.lastToken(viewMode: .sourceAccurate)?.id
+      {
         if parent.kind == .exprList, let sequence = parent.parent, sequence.kind == .sequenceExpr {
           spineSequence = sequence
           break

@@ -24,10 +24,15 @@
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
 let statementAnnotations: [Annotation] = [
+  // 'return' has no expression before a token that starts a declaration:
+  // 'return init' is a return followed by an initializer, though
+  // 'let f = init' is valid.
   .restrictedStarters(
     RestrictedSlot(ReturnStmtSyntax.layout[.expression]),
     heldBy: nil,
     .excluding([.keyword(.`init`), .keyword(.`inout`)])
   ),
+  // 'case' doesn't start a statement: an enum case is a member. In the body of
+  // a switch case, 'case' starts the next case, from the case list.
   .restrictedStarters(RestrictedSlot(CodeBlockItemSyntax.layout[.item]), heldBy: nil, .excluding([.keyword(.`case`)])),
 ]

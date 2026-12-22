@@ -97,7 +97,12 @@ enum Annotation: Sendable {
   /// The role of an identifier slot where its node is held by the slot
   /// `heldBy`, or by any slot without a role of its own if `nil`, and where
   /// the condition holds on the node holding it, if given.
-  case identifierRole(AnySyntaxProperty, IdentifierRole, heldBy: AnySyntaxProperty? = nil, when: CompletionCondition? = nil)
+  case identifierRole(
+    AnySyntaxProperty,
+    IdentifierRole,
+    heldBy: AnySyntaxProperty? = nil,
+    when: CompletionCondition? = nil
+  )
   /// A node of the kind, followed by more text, is read as a node of the other
   /// kind with the same tokens up to its slot `after`, e.g. a tuple type
   /// followed by '->' as the parameters of a function type.
@@ -127,11 +132,17 @@ let allAnnotations: [Annotation] =
 
 /// Annotations that aren't about a specific construct.
 private let generalAnnotations: [Annotation] = [
+  // Only operator folding produces these; the parser produces a sequence
+  // expression with unresolved elements instead.
   .kinds([.infixOperatorExpr, .asExpr, .isExpr, .ternaryExpr], .foldedOnly),
+  // These continue the operand before them in a sequence expression; they
+  // don't start an expression.
   .kinds(
     [.binaryOperatorExpr, .assignmentExpr, .unresolvedTernaryExpr, .unresolvedAsExpr, .unresolvedIsExpr, .arrowExpr],
     .sequenceOnly
   ),
+  // Only the parser's recovery produces these. Unexpected code can start with
+  // any token.
   .kinds(
     [.unexpectedCodeDecl, .missingDecl, .missingExpr, .missingStmt, .missingPattern, .missingType, .missing],
     .recoveryOnly
@@ -140,10 +151,24 @@ private let generalAnnotations: [Annotation] = [
   // the inheritance clause of a protocol.
   .kinds([.accessorDecl, .classRestrictionType], .contextOnly),
 
-  .requires(FunctionCallExprSyntax.layout[.additionalTrailingClosures], earlier: FunctionCallExprSyntax.layout[.trailingClosure]),
-  .requires(SubscriptCallExprSyntax.layout[.additionalTrailingClosures], earlier: SubscriptCallExprSyntax.layout[.trailingClosure]),
-  .requires(MacroExpansionExprSyntax.layout[.additionalTrailingClosures], earlier: MacroExpansionExprSyntax.layout[.trailingClosure]),
-  .requires(MacroExpansionDeclSyntax.layout[.additionalTrailingClosures], earlier: MacroExpansionDeclSyntax.layout[.trailingClosure]),
+  // Additional trailing closures follow a trailing closure, though the grammar
+  // has both as optional.
+  .requires(
+    FunctionCallExprSyntax.layout[.additionalTrailingClosures],
+    earlier: FunctionCallExprSyntax.layout[.trailingClosure]
+  ),
+  .requires(
+    SubscriptCallExprSyntax.layout[.additionalTrailingClosures],
+    earlier: SubscriptCallExprSyntax.layout[.trailingClosure]
+  ),
+  .requires(
+    MacroExpansionExprSyntax.layout[.additionalTrailingClosures],
+    earlier: MacroExpansionExprSyntax.layout[.trailingClosure]
+  ),
+  .requires(
+    MacroExpansionDeclSyntax.layout[.additionalTrailingClosures],
+    earlier: MacroExpansionDeclSyntax.layout[.trailingClosure]
+  ),
 
   // 'defaultsToEmpty' in the grammar is set only for attributes, modifiers and
   // the like, e.g. not for arguments, which can be empty, so it doesn't tell
@@ -160,7 +185,12 @@ private let generalAnnotations: [Annotation] = [
   // '(1)' and '[1]' are a tuple and an array, while '<Int>' and '{ 1 }' still
   // extend 'value'. 'value !' and 'value ?.x' are operators.
   .layout(.noTriviaBefore(wrappers: [.forceUnwrapExpr, .optionalChainingExpr, .postfixOperatorExpr])),
-  .layout(.noNewlineBefore(wrappers: [.functionCallExpr, .subscriptCallExpr], starters: [.token(.leftParen), .token(.leftSquare)])),
+  .layout(
+    .noNewlineBefore(
+      wrappers: [.functionCallExpr, .subscriptCallExpr],
+      starters: [.token(.leftParen), .token(.leftSquare)]
+    )
+  ),
   .layout(.newlineSeparated([.codeBlockItemList, .memberBlockItemList])),
   // 'foo()⏎⏎{ 1 }': "braces here form a trailing closure separated from its
   // callee by multiple newlines".

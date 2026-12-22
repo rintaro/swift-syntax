@@ -17,10 +17,10 @@
 // and without more missing or unexpected tokens in the tree than before.
 // Valid starters that the walk doesn't offer are its misses.
 
+import CompletionRules
 import Foundation
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
-import CompletionRules
 import SyntaxSupport
 
 /// A starter without the slot of an identifier: the walk's identifier starters

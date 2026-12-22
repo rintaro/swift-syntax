@@ -31,17 +31,33 @@ private let baseName = RestrictedSlot(DeclReferenceExprSyntax.layout[.baseName])
 private let memberName = MemberAccessExprSyntax.layout[.declName]
 
 let nameReferenceAnnotations: [Annotation] = [
+  // As an expression, a name isn't 'deinit' or 'subscript', which start
+  // declarations, nor an integer literal, which is a literal expression. An
+  // operator only as a whole argument (see below).
   .restrictedStarters(
     baseName,
     heldBy: nil,
     .excluding([.keyword(.`deinit`), .keyword(.`subscript`), .token(.binaryOperator), .token(.integerLiteral)])
   ),
+  // A member name isn't '$0' ('x.$0' is an error), nor an operator, which the
+  // lexer reads together with the '.' as a postfix operator ('Int.+').
   .restrictedStarters(baseName, heldBy: memberName, .excluding([.token(.binaryOperator), .token(.dollarIdentifier)])),
-  .restrictedStarters(baseName, heldBy: memberName, .excluding([.token(.integerLiteral)]), when: .memberAccessWithoutBase),
+  // An integer literal is a member name only with a base: 'x.1' is a tuple
+  // element, '.1' an invalid floating point literal.
+  .restrictedStarters(
+    baseName,
+    heldBy: memberName,
+    .excluding([.token(.integerLiteral)]),
+    when: .memberAccessWithoutBase
+  ),
+  // A key path component is like a member name, but an integer literal needs
+  // no base: '\.1'.
   .restrictedStarters(
     baseName,
     heldBy: KeyPathPropertyComponentSyntax.layout[.declName],
     .excluding([.token(.binaryOperator), .token(.dollarIdentifier)])
   ),
+  // An operator is a reference as a whole argument or tuple element: 'foo(+)',
+  // '(+)', not 'let f = +' or '[+, -]'.
   .additionalStarters(LabeledExprSyntax.layout[.expression], [.token(.binaryOperator)]),
 ]

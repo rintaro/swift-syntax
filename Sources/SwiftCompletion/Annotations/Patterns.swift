@@ -29,7 +29,12 @@
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
 let patternAnnotations: [Annotation] = [
+  // Expression patterns ('.some(x)', '"a"'), 'is' patterns and pattern
+  // expressions ('let x' in '.foo(let x)') only appear in matching patterns:
+  // 'let "a" = y', 'for "a" in xs' and 'foo(let x)' are errors.
   .kinds([.expressionPattern, .isTypePattern, .patternExpr], .onlyIn(.matchingPattern)),
+  // The patterns of 'case', 'if case', 'catch', 'if let' and 'for case' are
+  // matching patterns; the parser parses the pattern of 'if let' as one too.
   // A closure or a block in a pattern starts a context of its own.
   .contextSlots(
     .matchingPattern,
@@ -42,6 +47,9 @@ let patternAnnotations: [Annotation] = [
     ],
     boundaries: [.closureExpr, .codeBlock, .memberBlock, .accessorBlock, .sourceFile]
   ),
+  // A name in a binding pattern isn't a keyword: 'let self = x' and
+  // 'for self in xs' are errors, while 'if let self' and 'case let self' are
+  // valid.
   .restrictedStarters(
     RestrictedSlot(IdentifierPatternSyntax.layout[.identifier]),
     heldBy: nil,

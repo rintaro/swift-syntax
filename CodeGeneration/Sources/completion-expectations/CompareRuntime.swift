@@ -70,7 +70,9 @@ func runCompareRuntime(files: [String]) throws {
       positions += 1
       let expected = walker.expectations(at: boundary).map { expectation in
         let roles = expectation.starters.compactMap { starter in
-          walker.role(of: starter, in: expectation).map { "\(runtimeDescription(of: starter, grammar: grammar)): \($0)" }
+          walker.role(of: starter, in: expectation).map {
+            "\(runtimeDescription(of: starter, grammar: grammar)): \($0)"
+          }
         }.sorted()
         let starters = expectation.starters.map { runtimeDescription(of: $0, grammar: grammar) }.sorted()
         return

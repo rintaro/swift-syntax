@@ -88,45 +88,65 @@ private let baseName = DeclReferenceExprSyntax.layout[.baseName]
 
 let identifierRoleAnnotations: [Annotation] = [
   // Name references, by the slot holding them.
+  // A name as an expression is looked up unqualified.
   .identifierRole(baseName, .valueReference),
+  // As a member name, it's a member of the base.
   .identifierRole(baseName, .memberReference, heldBy: MemberAccessExprSyntax.layout[.declName]),
+  // Without a base, '.foo', a member of the contextual type.
   .identifierRole(
     baseName,
     .implicitMemberReference,
     heldBy: MemberAccessExprSyntax.layout[.declName],
     when: .memberAccessWithoutBase
   ),
+  // In a key path, a member of its root or value type.
   .identifierRole(baseName, .keyPathMemberReference, heldBy: KeyPathPropertyComponentSyntax.layout[.declName]),
+  // A capture, '[x]', refers to a value.
   .identifierRole(ClosureCaptureSyntax.layout[.name], .valueReference),
 
   // Types.
+  // A type name is looked up unqualified.
   .identifierRole(IdentifierTypeSyntax.layout[.name], .typeReference),
+  // As the name of an attribute: an attribute, a property wrapper or an
+  // attached macro.
   .identifierRole(IdentifierTypeSyntax.layout[.name], .attributeName, heldBy: AttributeSyntax.layout[.attributeName]),
+  // 'A.B', a member type of the base type.
   .identifierRole(MemberTypeSyntax.layout[.name], .memberTypeReference),
 
   // Other references.
+  // 'Swift::Int', 'import Swift', 'canImport(Swift)'.
   .identifierRole(ModuleSelectorSyntax.layout[.moduleName], .moduleReference),
   .identifierRole(ImportPathComponentSyntax.layout[.name], .moduleReference),
   .identifierRole(CanImportExprSyntax.layout[.importPath], .moduleReference),
+  // '#m', a freestanding macro.
   .identifierRole(MacroExpansionExprSyntax.layout[.macroName], .macroReference),
   .identifierRole(MacroExpansionDeclSyntax.layout[.macroName], .macroReference),
+  // Labels of the arguments and of additional trailing closures of the callee.
   .identifierRole(LabeledExprSyntax.layout[.label], .argumentLabel),
   .identifierRole(MultipleTrailingClosureElementSyntax.layout[.label], .trailingClosureLabel),
+  // 'break outer', a label of an enclosing statement.
   .identifierRole(BreakStmtSyntax.layout[.label], .statementLabelReference),
   .identifierRole(ContinueStmtSyntax.layout[.label], .statementLabelReference),
+  // 'higherThan: AdditionPrecedence', 'infix operator +++: AdditionPrecedence'.
   .identifierRole(PrecedenceGroupNameSyntax.layout[.name], .precedenceGroupReference),
   .identifierRole(OperatorPrecedenceAndTypesSyntax.layout[.precedenceGroup], .precedenceGroupReference),
+  // '@differentiable(wrt: x)', a parameter of the declaration.
   .identifierRole(DifferentiabilityArgumentSyntax.layout[.argument], .parameterReference),
 
   // Contextual words.
+  // '#available(macOS 15, *)'.
   .identifierRole(PlatformVersionSyntax.layout[.platform], .platformName),
   // A platform without a version, e.g. 'iOSApplicationExtension'.
   .identifierRole(AvailabilityArgumentSyntax.layout[.argument], .platformName),
+  // 'private(set)'.
   .identifierRole(DeclModifierDetailSyntax.layout[.detail], .word(["set"])),
+  // The modifier of a default declaration.
   .identifierRole(FileDefaultDeclSyntax.layout[.specifier], .word([])),
+  // The value of a documentation attribute argument, free text.
   .identifierRole(DocumentationAttributeArgumentSyntax.layout[.value], .none),
 
   // Placeholders.
+  // Placeholders and missing nodes have nothing to offer.
   .identifierRole(EditorPlaceholderDeclSyntax.layout[.placeholder], .none),
   .identifierRole(EditorPlaceholderExprSyntax.layout[.placeholder], .none),
   .identifierRole(MissingDeclSyntax.layout[.placeholder], .none),
@@ -137,6 +157,8 @@ let identifierRoleAnnotations: [Annotation] = [
   .identifierRole(MissingTypeSyntax.layout[.placeholder], .none),
 
   // New names.
+  // Names of new declarations, parameters, generic parameters, tuple elements,
+  // statement labels and pattern bindings: nothing to look up.
   .identifierRole(ActorDeclSyntax.layout[.name], .declarationName),
   .identifierRole(AssociatedTypeDeclSyntax.layout[.name], .declarationName),
   .identifierRole(ClassDeclSyntax.layout[.name], .declarationName),

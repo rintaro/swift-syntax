@@ -31,20 +31,34 @@
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
 let expressionAnnotations: [Annotation] = [
-  .restrictedStarters(RestrictedSlot(ThrowsClauseSyntax.layout[.throwsSpecifier]), heldBy: nil, .excluding([.keyword(.`rethrows`)])),
+  // 'rethrows' is only an effect of a function declaration: a function type,
+  // an arrow expression, a closure signature and an accessor have 'throws'.
+  .restrictedStarters(
+    RestrictedSlot(ThrowsClauseSyntax.layout[.throwsSpecifier]),
+    heldBy: nil,
+    .excluding([.keyword(.`rethrows`)])
+  ),
+  // The effects of a function declaration, where 'rethrows' is valid.
   .restrictedStarters(
     RestrictedSlot(ThrowsClauseSyntax.layout[.throwsSpecifier]),
     heldBy: FunctionEffectSpecifiersSyntax.layout[.throwsClause],
     .excluding([])
   ),
+  // A closure signature starts with attributes, captures, parameters or
+  // 'async': '{ throws in }', '{ -> Int in }' and '{ in }' aren't signatures.
   .restrictedStarters(
     RestrictedSlot(ClosureExprSyntax.layout[.signature]),
     heldBy: nil,
     .excluding([.keyword(.`throws`), .token(.arrow), .keyword(.`in`)])
   ),
+  // Generic arguments follow a name: 'foo<Int>', 'self<Int>', 'a.b<Int>', but
+  // not 'foo()<Int>', 'super<Int>' or '.foo<Int>'.
   .wraps(.genericSpecializationExpr, only: [.declReferenceExpr, .memberAccessExpr], unless: .memberAccessWithoutBase),
+  // A tuple type followed by effects or '->' is the parameters of a function
+  // type: '(Int) async -> Int'.
   .readAs(.tupleType, as: .functionType, after: FunctionTypeSyntax.layout[.rightParen]),
-  // The expression choice of the sides and of a generic argument.
+  // A side of a same-type requirement is a type, or an integer literal for a
+  // value generic, possibly negated: 'N == 3', 'N == -3', not 'T == "a"'.
   .restrictedStarters(
     RestrictedSlot(SameTypeRequirementSyntax.layout[.leftType], choice: .base(.expr)),
     heldBy: nil,
@@ -55,11 +69,14 @@ let expressionAnnotations: [Annotation] = [
     heldBy: nil,
     .only([.token(.integerLiteral), .token(.prefixOperator)])
   ),
+  // So is a generic argument: 'Vector<3, Int>', 'Foo<-1>', not 'Foo<"a">'.
   .restrictedStarters(
     RestrictedSlot(GenericArgumentSyntax.layout[.argument], choice: .base(.expr)),
     heldBy: nil,
     .only([.token(.integerLiteral), .token(.prefixOperator)])
   ),
+  // An attribute name is a type, but not one starting with '@', 'inout',
+  // 'repeat' or a prefix operator.
   .restrictedStarters(
     RestrictedSlot(AttributeSyntax.layout[.attributeName]),
     heldBy: nil,

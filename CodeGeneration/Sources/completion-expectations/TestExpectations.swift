@@ -26,10 +26,10 @@
 // lines are skipped. The families are coarse: they find positions to look at,
 // not a score.
 
+import CompletionRules
 import Foundation
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
-import CompletionRules
 import SyntaxSupport
 
 private enum Family: Hashable, CustomStringConvertible {
@@ -180,7 +180,8 @@ func runTestExpectations(files: [String]) throws {
             }
           case .token("."):
             offered.insert(.dotMember)
-          case .token(let name) where expectation.kind == .extend && ["[", "(", "?", "!", "binaryOperator"].contains(name):
+          case .token(let name)
+          where expectation.kind == .extend && ["[", "(", "?", "!", "binaryOperator"].contains(name):
             offered.insert(.postfix(name))
             // The tests list the arguments of a call with its '('.
             if name == "(" {
@@ -206,7 +207,9 @@ func runTestExpectations(files: [String]) throws {
               offered.insert(.keyword("Type"))
               offered.insert(.keyword("Protocol"))
             case .word(let words):
-              words.forEach { offered.insert(.keyword($0)) }
+              for word in words {
+                offered.insert(.keyword(word))
+              }
             case .valueReference, .keyPathMemberReference, .typeReference, .macroReference, .precedenceGroupReference,
               .parameterReference, .statementLabelReference:
               offered.insert(.reference)
@@ -248,7 +251,10 @@ func runTestExpectations(files: [String]) throws {
   }
 
   print("positions compared: \(compared)")
-  for name in ["module", "'.' member", "postfix [", "postfix (", "postfix !", "postfix binaryOperator", "argument label", "attribute or platform name", "override", "reference"] {
+  for name in [
+    "module", "'.' member", "postfix [", "postfix (", "postfix !", "postfix binaryOperator", "argument label",
+    "attribute or platform name", "override", "reference",
+  ] {
     print("  \(name): expected at \(expectedCount[name, default: 0]), not offered at \(missed[name]?.count ?? 0)")
   }
   let keywordExpected = expectedCount.filter { $0.key.hasPrefix("keyword") }.values.reduce(0, +)

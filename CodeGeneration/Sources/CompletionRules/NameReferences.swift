@@ -36,7 +36,11 @@ public let nameReferenceAnnotations: [Annotation] = [
     heldBy: nil,
     .excluding([.keyword("deinit"), .keyword("subscript"), .token("binaryOperator"), .token("integerLiteral")])
   ),
-  .restrictedStarters(baseName, heldBy: memberName, .excluding([.token("binaryOperator"), .token("dollarIdentifier")])),
+  .restrictedStarters(
+    baseName,
+    heldBy: memberName,
+    .excluding([.token("binaryOperator"), .token("dollarIdentifier")])
+  ),
   .restrictedStarters(
     baseName,
     heldBy: memberName,

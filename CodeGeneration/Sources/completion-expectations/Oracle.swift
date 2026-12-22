@@ -14,9 +14,9 @@
 // representative token at the position in a copy of the source, parse it, and
 // check that the token ends up in the expected node.
 
+import CompletionRules
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
-import CompletionRules
 import SyntaxSupport
 
 enum OracleVerdict {
@@ -106,7 +106,9 @@ func check(
     ancestors.append(node)
     current = node.parent
   }
-  let chain = ancestors.prefix(4).map { "\($0.kind)@\($0.position.utf8Offset)" }.joined(separator: " < ") + " (expected \(expectation.nodeKind)@\(expectation.nodeStart.utf8Offset))"
+  let chain =
+    ancestors.prefix(4).map { "\($0.kind)@\($0.position.utf8Offset)" }.joined(separator: " < ")
+    + " (expected \(expectation.nodeKind)@\(expectation.nodeStart.utf8Offset))"
   if ancestors.contains(where: { $0.kind == .unexpectedNodes }) {
     return .unexpected(chain)
   }

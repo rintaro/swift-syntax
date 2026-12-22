@@ -32,16 +32,32 @@
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
 let conditionalCompilationAnnotations: [Annotation] = [
+  // Only the first clause starts with '#if', and only the later ones with
+  // '#elseif' or '#else', though each clause allows all three.
   .elementStarters(.ifConfigClauseList, first: [.token(.poundIf)], later: [.token(.poundElseif), .token(.poundElse)]),
+  // A postfix '#if' only follows an expression: its base is optional in the
+  // grammar, but '#if' doesn't start an expression ('let x = #if ...' and
+  // 'foo(#if ...)' are errors), only a declaration or a statement.
   .kinds([.postfixIfConfigExpr], .wrapperOnly),
-  .restrictedStarters(RestrictedSlot(IfConfigClauseSyntax.layout[.condition]), heldBy: nil, .only([]), when: .elseClause),
+  // A clause with '#else' has no condition.
+  .restrictedStarters(
+    RestrictedSlot(IfConfigClauseSyntax.layout[.condition]),
+    heldBy: nil,
+    .only([]),
+    when: .elseClause
+  ),
+  // A clause holds what the context of the block holds: statements in a code
+  // block, members in a member block, cases in a switch, attributes in an
+  // attribute list, and a postfix expression in a postfix '#if'.
   .choiceByEnclosing(
     IfConfigClauseSyntax.layout[.elements],
     enclosing: .ifConfigDecl,
     [
       .codeBlockItem: .kind(.codeBlockItemList), .memberBlockItem: .kind(.memberBlockItemList),
-      .switchCaseList: .kind(.switchCaseList), .attributeList: .kind(.attributeList), .postfixIfConfigExpr: .base(.expr),
+      .switchCaseList: .kind(.switchCaseList), .attributeList: .kind(.attributeList),
+      .postfixIfConfigExpr: .base(.expr),
     ]
   ),
+  // The directives start a line: 'x #if A' is two statements on one line.
   .layout(.lineStart([.token(.poundIf), .token(.poundElseif), .token(.poundElse), .token(.poundEndif)])),
 ]

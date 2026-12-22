@@ -10,8 +10,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-@testable import SwiftCompletion
 import XCTest
+
+@testable import SwiftCompletion
 
 final class AnnotationTests: XCTestCase {
   /// The annotations agree with the grammar: what they exclude, select or

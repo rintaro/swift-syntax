@@ -128,7 +128,8 @@ public final class Grammar {
   var roleRules: [SlotName: [(heldBy: SlotName?, role: IdentifierRole, condition: Condition?)]] = [:]
   var readings: [SyntaxNodeKind: [(kind: SyntaxNodeKind, after: String)]] = [:]
   var wrapperRules: [SyntaxNodeKind: (only: Set<SyntaxNodeKind>, unless: Condition?)] = [:]
-  public private(set) var choiceRules: [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
+  public private(set) var choiceRules:
+    [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
   var additionalStarters: [SlotName: [Starter: [[String]]]] = [:]
   /// The number of witness variants: the most alternatives of a witness.
   public private(set) var witnessVariantCount = 1
@@ -183,7 +184,9 @@ public final class Grammar {
           sequenceContinuationKinds += kinds
         }
       case .restrictedStarters(let slot, let heldBy, let restriction, let condition, let context):
-        starterRules[slot, default: []].append(StarterRule(heldBy: heldBy, restriction: restriction, condition: condition, context: context))
+        starterRules[slot, default: []].append(
+          StarterRule(heldBy: heldBy, restriction: restriction, condition: condition, context: context)
+        )
         if let heldBy {
           holdersWithRestrictions.insert(heldBy)
         }
@@ -412,7 +415,11 @@ public final class Grammar {
   }
 
   /// The starters of an element of a collection at the position.
-  public func elementStarters(of kind: SyntaxNodeKind, at position: ElementPosition, in context: Context) -> Set<Starter> {
+  public func elementStarters(
+    of kind: SyntaxNodeKind,
+    at position: ElementPosition,
+    in context: Context
+  ) -> Set<Starter> {
     guard let elementChoices = nodes[kind]?.collectionNode?.elementChoices else {
       return []
     }
@@ -501,7 +508,6 @@ public final class Grammar {
   public func isContextBoundary(_ kind: SyntaxNodeKind) -> Bool {
     contextBoundaries.contains(kind)
   }
-
 
   // MARK: FIRST
 

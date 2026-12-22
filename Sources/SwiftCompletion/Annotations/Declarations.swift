@@ -30,11 +30,15 @@
 private let modifierName = RestrictedSlot(DeclModifierSyntax.layout[.name])
 
 let declarationAnnotations: [Annotation] = [
+  // 'actor', 'reasync', 'sending' and 'yielding' are choices of the grammar,
+  // but never declaration modifiers in the parser. The other modifiers are
+  // parsed on any declaration, in any context.
   .restrictedStarters(
     modifierName,
     heldBy: nil,
     .excluding([.keyword(.actor), .keyword(.reasync), .keyword(.sending), .keyword(.yielding)])
   ),
+  // An accessor only has the modifiers about how it accesses 'self'.
   .restrictedStarters(
     modifierName,
     heldBy: AccessorDeclSyntax.layout[.modifiers],
@@ -43,16 +47,20 @@ let declarationAnnotations: [Annotation] = [
       .keyword(.__consuming), .keyword(.yielding),
     ])
   ),
+  // The 'read' and 'modify' accessors are behind an experimental feature in
+  // the parser, not in the grammar.
   .restrictedStarters(
     RestrictedSlot(AccessorDeclSyntax.layout[.accessorSpecifier]),
     heldBy: nil,
     .excluding([.keyword(.read), .keyword(.modify)])
   ),
+  // The binding specifiers '_mutating' and '_consuming' aren't parsed.
   .restrictedStarters(
     RestrictedSlot(VariableDeclSyntax.layout[.bindingSpecifier]),
     heldBy: nil,
     .excluding([.keyword(._mutating), .keyword(._consuming)])
   ),
+  // Nor in a binding pattern.
   .restrictedStarters(
     RestrictedSlot(ValueBindingPatternSyntax.layout[.bindingSpecifier]),
     heldBy: nil,

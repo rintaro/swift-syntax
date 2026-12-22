@@ -10,11 +10,12 @@
 //
 //===----------------------------------------------------------------------===//
 
-@_spi(RawSyntax) @testable import SwiftCompletion
 import SwiftParser
 import SwiftSyntax
 import XCTest
 import _SwiftSyntaxTestSupport
+
+@_spi(RawSyntax) @testable import SwiftCompletion
 
 /// The starters offered at the position marked `1️⃣` in `markedSource`, by
 /// their description, and the roles of the identifier starters.

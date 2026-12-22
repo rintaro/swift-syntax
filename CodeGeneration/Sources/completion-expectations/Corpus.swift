@@ -15,10 +15,10 @@
 // tree shows the parser's recovery near the position and positions where it
 // doesn't.
 
+import CompletionRules
 import Foundation
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
-import CompletionRules
 import SyntaxSupport
 
 /// A completion position in a test file.
@@ -48,7 +48,8 @@ func removeMarkers(_ text: String) -> (String, [Marker]) {
         let inner = String(decoding: bytes[(index + 2)..<end], as: UTF8.self)
         let parts = inner.split(separator: "?", maxSplits: 1)
         let name = parts.first.map(String.init) ?? ""
-        let checks = parts.count > 1
+        let checks =
+          parts.count > 1
           ? parts[1].split(separator: ";").compactMap { item -> String? in
             item.hasPrefix("check=") ? String(item.dropFirst("check=".count)) : nil
           } : []
