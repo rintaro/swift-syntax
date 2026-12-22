@@ -4109,6 +4109,43 @@ final class StatementExpressionTests: ParserTestCase {
     )
   }
 
+  func testClosureWithMissingReturnType() {
+    assertParse(
+      """
+      _ = { () -> 1️⃣in }
+      """,
+      substructure: ReturnClauseSyntax(
+        type: MissingTypeSyntax(placeholder: .identifier("<#type#>", presence: .missing))
+      ),
+      diagnostics: [
+        DiagnosticSpec(
+          message: "expected return type in closure signature",
+          fixIts: ["insert return type"]
+        )
+      ],
+      fixedSource: """
+        _ = { () -> <#type#> in }
+        """
+    )
+    assertParse(
+      """
+      _ = { a, b -> 1️⃣in }
+      """,
+      substructure: ReturnClauseSyntax(
+        type: MissingTypeSyntax(placeholder: .identifier("<#type#>", presence: .missing))
+      ),
+      diagnostics: [
+        DiagnosticSpec(
+          message: "expected return type in closure signature",
+          fixIts: ["insert return type"]
+        )
+      ],
+      fixedSource: """
+        _ = { a, b -> <#type#> in }
+        """
+    )
+  }
+
   func testClosureWithMissingLeftParenthese() {
     assertParse(
       """
