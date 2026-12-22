@@ -26,11 +26,10 @@
 // lines are skipped. The families are coarse: they find positions to look at,
 // not a score.
 
-import CompletionRules
 import Foundation
+@_spi(RawSyntax) @_spi(Testing) import SwiftCompletion
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
-import SyntaxSupport
 
 private enum Family: Hashable, CustomStringConvertible {
   case keyword(String)
@@ -129,8 +128,7 @@ private struct Mismatch {
 }
 
 func runTestExpectations(files: [String]) throws {
-  let grammar = Grammar()
-  let walker = ExpectationWalker(grammar: grammar)
+  let walker = ExpectationWalker()
   var compared = 0
   var expectedCount: [String: Int] = [:]
   var missed: [String: Mismatch] = [:]
@@ -172,23 +170,26 @@ func runTestExpectations(files: [String]) throws {
       for expectation in walker.expectations(at: boundary) {
         for starter in expectation.starters {
           switch starter {
-          case .keyword(let name):
+          case .keyword:
+            let name = starter.description
             offered.insert(.keyword(name))
             // Members can start with an override of a member of a supertype.
             if name == "func", [.memberBlockItemList, .memberBlock, .memberBlockItem].contains(expectation.nodeKind) {
               offered.insert(.override)
             }
-          case .token("."):
+          case .token(.period):
             offered.insert(.dotMember)
-          case .token(let name)
-          where expectation.kind == .extend && ["[", "(", "?", "!", "binaryOperator"].contains(name):
+          case .token
+          where expectation.kind == .extend
+            && ["[", "(", "?", "!", "binaryOperator"].contains(starter.description):
+            let name = starter.description
             offered.insert(.postfix(name))
             // The tests list the arguments of a call with its '('.
             if name == "(" {
               offered.insert(.argument)
             }
-          case .token(let name) where name.hasPrefix("#"):
-            offered.insert(.keyword(String(name.dropFirst())))
+          case .token where starter.description.hasPrefix("#"):
+            offered.insert(.keyword(String(starter.description.dropFirst())))
           case .token:
             break
           case .identifier:

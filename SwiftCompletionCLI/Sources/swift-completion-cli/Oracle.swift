@@ -14,10 +14,10 @@
 // representative token at the position in a copy of the source, parse it, and
 // check that the token ends up in the expected node.
 
-import CompletionRules
+import Foundation
+@_spi(RawSyntax) @_spi(Testing) import SwiftCompletion
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
-import SyntaxSupport
 
 enum OracleVerdict {
   /// The token is part of the expected node.
@@ -32,36 +32,8 @@ enum OracleVerdict {
   case skipped
 }
 
-/// A spelling of `starter` that lexes as the intended token when written at a
-/// position.
-func representative(of starter: Starter) -> String? {
-  switch starter {
-  case .keyword(let name):
-    return name
-  case .identifier:
-    return "x"
-  case .token(let name):
-    switch name {
-    case "binaryOperator": return "+ x"
-    case "prefixOperator": return "-x"
-    case "postfixOperator": return nil
-    case "integerLiteral": return "1"
-    case "floatLiteral": return "1.0"
-    case "dollarIdentifier": return "$0"
-    case "\"": return "\"a\""
-    case "\"\"\"": return "\"\"\"\na\n\"\"\""
-    case "/": return "/a/"
-    case "#": return "#m"
-    case "rawStringPoundDelimiter": return "#\"a\"#"
-    case "regexPoundDelimiter": return "#/a/#"
-    case "'", "": return nil
-    default: return name
-    }
-  }
-}
-
 func check(
-  _ starter: Starter,
+  _ starter: CompletionStarter,
   of expectation: Expectation,
   witness: [String]?,
   source: String,
@@ -80,10 +52,7 @@ func check(
       (c >= UInt8(ascii: "a") && c <= UInt8(ascii: "z")) || (c >= UInt8(ascii: "A") && c <= UInt8(ascii: "Z"))
         || (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9")) || c == UInt8(ascii: "_") || c == UInt8(ascii: "$")
     }
-    var isSequenceContinuation = false
-    if case .sequenceContinuation = expectation.witnessSource {
-      isSequenceContinuation = true
-    }
+    let isSequenceContinuation = expectation.continuesSequence
     if !isSpace && ((isWord(first) && isWord(previous)) || isSequenceContinuation) {
       text = " " + text
     }
@@ -120,15 +89,15 @@ func check(
 }
 
 /// The witness generators for each variant of the alternative witnesses.
-func witnessGenerators(grammar: Grammar) -> [WitnessGenerator] {
-  (0..<grammar.witnessVariantCount).map { WitnessGenerator(grammar: grammar, variant: $0) }
+func witnessGenerators() -> [WitnessGenerator] {
+  (0..<WitnessGenerator.variantCount).map { WitnessGenerator(variant: $0) }
 }
 
 /// Check a starter with the witness of each variant, until one is accepted.
 /// Returns the verdict of the accepted witness or of the first one, and the
 /// witness.
 func check(
-  _ starter: Starter,
+  _ starter: CompletionStarter,
   of expectation: Expectation,
   generators: [WitnessGenerator],
   source: String,
@@ -151,8 +120,8 @@ func check(
   return first!
 }
 
-func runOracle(expectations: [Expectation], grammar: Grammar, source: String, offset: Int) {
-  let generators = witnessGenerators(grammar: grammar)
+func runOracle(expectations: [Expectation], source: String, offset: Int) {
+  let generators = witnessGenerators()
   for expectation in expectations {
     var accepted = 0
     var failures: [String] = []

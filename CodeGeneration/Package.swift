@@ -26,21 +26,6 @@ let package = Package(
         "templates/swiftsyntax/SwiftSyntaxDoccIndexTemplate.md"
       ]
     ),
-    .executableTarget(
-      name: "completion-expectations",
-      dependencies: [
-        .product(name: "SwiftParser", package: "swift-syntax"),
-        .product(name: "SwiftSyntax", package: "swift-syntax"),
-        "CompletionRules",
-        "SyntaxSupport",
-      ]
-    ),
-    .target(
-      name: "CompletionRules",
-      dependencies: [
-        "SyntaxSupport"
-      ]
-    ),
     .target(
       name: "SyntaxSupport",
       dependencies: [
@@ -65,14 +50,6 @@ let package = Package(
     ),
   ]
 )
-
-// The completion tool compares its walk with the one of the SwiftCompletion
-// module, which only the local swift-syntax has.
-if ProcessInfo.processInfo.environment["SWIFTCI_USE_LOCAL_DEPS"] != nil {
-  package.targets.first { $0.name == "completion-expectations" }?.dependencies.append(
-    .product(name: "SwiftCompletion", package: "swift-syntax")
-  )
-}
 
 if ProcessInfo.processInfo.environment["SWIFTCI_USE_LOCAL_DEPS"] == nil {
   // Building standalone.

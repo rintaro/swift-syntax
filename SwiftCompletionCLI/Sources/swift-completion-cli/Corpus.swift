@@ -15,11 +15,10 @@
 // tree shows the parser's recovery near the position and positions where it
 // doesn't.
 
-import CompletionRules
 import Foundation
+@_spi(RawSyntax) @_spi(Testing) import SwiftCompletion
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
-import SyntaxSupport
 
 /// A completion position in a test file.
 struct Marker {
@@ -141,9 +140,8 @@ private struct FailureGroup {
 }
 
 func runCorpus(files: [String]) throws {
-  let grammar = Grammar()
-  let walker = ExpectationWalker(grammar: grammar)
-  let generators = witnessGenerators(grammar: grammar)
+  let walker = ExpectationWalker()
+  let generators = witnessGenerators()
 
   var positions = 0
   var noBoundary = 0
@@ -214,7 +212,7 @@ func runCorpus(files: [String]) throws {
           case .notAToken: kind = "not a token"
           }
           if isRecovery { checked.recovery += 1 } else { checked.clean += 1 }
-          let key = "\(kind): \(starter) in \(expectation.nodeKind.syntaxType) (\(expectation.kind.rawValue))"
+          let key = "\(kind): \(starter) in \(expectation.nodeKind.syntaxNodeType) (\(expectation.kind.rawValue))"
           var group = groups[key, default: FailureGroup()]
           if isRecovery { group.recovery += 1 } else { group.clean += 1 }
           if group.examples.count < 3 {

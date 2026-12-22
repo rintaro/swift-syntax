@@ -17,15 +17,14 @@
 // and without more missing or unexpected tokens in the tree than before.
 // Valid starters that the walk doesn't offer are its misses.
 
-import CompletionRules
 import Foundation
+@_spi(RawSyntax) @_spi(Testing) import SwiftCompletion
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
-import SyntaxSupport
 
 /// A starter without the slot of an identifier: the walk's identifier starters
 /// are per slot, but written text is just an identifier.
-private func probeName(_ starter: Starter) -> String {
+private func probeName(_ starter: CompletionStarter) -> String {
   if case .identifier = starter {
     return "identifier"
   }
@@ -52,13 +51,14 @@ private func isWordByte(_ c: UInt8) -> Bool {
 
 /// Whether the parser took `token` as the starter: a keyword as a keyword, not
 /// as an identifier, and an identifier as an identifier.
-private func isTaken(_ token: TokenSyntax, as starter: Starter) -> Bool {
+private func isTaken(_ token: TokenSyntax, as starter: CompletionStarter) -> Bool {
   switch (starter, token.tokenKind) {
   case (.keyword, .keyword), (.identifier, .identifier):
     return true
   case (.keyword, _), (.identifier, _), (.token, .keyword), (.token, .identifier):
     return false
-  case (.token(let name), let kind):
+  case (.token, let kind):
+    let name = starter.description
     // A token without a fixed spelling as that kind, e.g. a float literal not
     // as the integer literal of 'x.1.0', and punctuation as itself, not as an
     // operator, e.g. '&' of an in-out expression not in 'x&y'.
@@ -77,7 +77,7 @@ private func isTaken(_ token: TokenSyntax, as starter: Starter) -> Bool {
 /// `baseline`.
 private func isAccepted(
   _ text: String,
-  as starter: Starter,
+  as starter: CompletionStarter,
   source: [UInt8],
   offset: Int,
   baseline: Int
@@ -133,34 +133,8 @@ private struct MissGroup {
 }
 
 func runRecall(files: [String]) throws {
-  let grammar = Grammar()
-  let walker = ExpectationWalker(grammar: grammar)
-  let generator = WitnessGenerator(grammar: grammar)
-
-  // All starters of the grammar, by probe name, with candidate sentences: the
-  // shortest witnesses beginning nodes of any kind, and the representative.
-  var starters: [String: Starter] = [:]
-  for kind in grammar.nodes.keys {
-    for starter in grammar.first(of: kind, in: .matchingPattern) {
-      starters[probeName(starter)] = starters[probeName(starter)] ?? starter
-    }
-  }
-  var candidates: [String: [String]] = [:]
-  for (name, starter) in starters {
-    var sentences = Set<String>()
-    for kind in grammar.nodes.keys {
-      if grammar.first(of: kind, in: .matchingPattern).contains(where: { probeName($0) == name }),
-        let witness = grammar.first(of: kind, in: .matchingPattern).first(where: { probeName($0) == name })
-          .flatMap({ generator.witness(for: $0, kind: kind) })
-      {
-        sentences.insert(joinTokens(witness))
-      }
-    }
-    if let representative = representative(of: starter) {
-      sentences.insert(representative)
-    }
-    candidates[name] = Array(sentences).sorted { ($0.count, $0) < ($1.count, $1) }.prefix(4).map { $0 }
-  }
+  let walker = ExpectationWalker()
+  let candidates = WitnessGenerator().recallCandidates()
 
   var positions = 0
   var valid = 0
@@ -194,8 +168,7 @@ func runRecall(files: [String]) throws {
       offered += offeredNames.count
       let baseline = errorCount(snippetTree)
       let container = (boundary.previous ?? boundary.next).parent.map { "\($0.kind)" } ?? "-"
-      for (name, sentences) in candidates {
-        let starter = starters[name]!
+      for (name, starter, sentences) in candidates {
         guard
           sentences.contains(where: {
             isAccepted($0, as: starter, source: bytes, offset: offset, baseline: baseline)
