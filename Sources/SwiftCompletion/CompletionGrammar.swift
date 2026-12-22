@@ -507,7 +507,7 @@ public final class CompletionGrammar: @unchecked Sendable {
     case .node(let nodeKind):
       if choice == nil, rules.holdersWithRestrictions.contains(property), case .kind(let held) = nodeKind {
         // A node with restrictions of its own in this slot.
-        starters = startersOfNode(held, heldBy: property, in: context)
+        starters = startersOfNode(held, heldBy: property, conditions: site.conditions, in: context)
       } else {
         let additional = choice == nil ? rules.additionalStarters[property] ?? [] : []
         starters = first(of: nodeKind, in: context).union(additional)
@@ -523,7 +523,7 @@ public final class CompletionGrammar: @unchecked Sendable {
         // Elements with restrictions of their own in this slot.
         starters = elements.reduce(into: Set<CompletionStarter>()) { result, element in
           if case .kind(let held) = element {
-            result.formUnion(startersOfNode(held, heldBy: property, in: context))
+            result.formUnion(startersOfNode(held, heldBy: property, conditions: site.conditions, in: context))
           } else {
             result.formUnion(first(of: element, in: context))
           }
@@ -547,16 +547,19 @@ public final class CompletionGrammar: @unchecked Sendable {
     return restricted(starters, in: RestrictedSlot(property, choice: choice), in: context, at: site)
   }
 
-  /// The starters of a node of `kind` held by `property`.
+  /// The starters of a node of `kind` held by `property`, where the
+  /// conditions hold on the node holding it, e.g. a member access without a
+  /// base for its member name.
   private func startersOfNode(
     _ kind: SyntaxKind,
     heldBy property: AnySyntaxProperty,
+    conditions: Set<CompletionCondition>,
     in context: CompletionContext
   ) -> Set<CompletionStarter> {
     guard let layout = layouts[kind] else {
       return first(of: kind, in: context)
     }
-    return startersOfSequence(layout, owner: kind, in: context, at: Site(heldBy: property, conditions: [])).0
+    return startersOfSequence(layout, owner: kind, in: context, at: Site(heldBy: property, conditions: conditions)).0
   }
 
   /// `starters` of a slot with the restrictions at a site: those for the slot

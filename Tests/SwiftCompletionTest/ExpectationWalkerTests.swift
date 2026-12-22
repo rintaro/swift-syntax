@@ -55,6 +55,15 @@ final class ExpectationWalkerTests: XCTestCase {
     XCTAssertFalse(result.starters.contains("integerLiteral"))
   }
 
+  /// The member name of '.|' followed by a name, which the parser reads as
+  /// the member name, has the restrictions of a member access without a
+  /// base too: no integer literal.
+  func testImplicitMemberNameBeforeNextToken() {
+    let result = contributions("let x: E = .1️⃣foo")
+    XCTAssertTrue(result.roles.contains("implicit member reference"))
+    XCTAssertFalse(result.starters.contains("integerLiteral"))
+  }
+
   func testStatementStartOffersDeclarationsAndExpressions() {
     let result = contributions(
       """
