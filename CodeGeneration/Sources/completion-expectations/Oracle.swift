@@ -116,16 +116,48 @@ func check(
   return .misplaced(chain)
 }
 
+/// The witness generators for each variant of the alternative witnesses.
+func witnessGenerators(grammar: Grammar) -> [WitnessGenerator] {
+  (0..<grammar.witnessVariantCount).map { WitnessGenerator(grammar: grammar, variant: $0) }
+}
+
+/// Check a starter with the witness of each variant, until one is accepted.
+/// Returns the verdict of the accepted witness or of the first one, and the
+/// witness.
+func check(
+  _ starter: Starter,
+  of expectation: Expectation,
+  generators: [WitnessGenerator],
+  source: String,
+  offset: Int
+) -> (OracleVerdict, [String]?) {
+  var first: (OracleVerdict, [String]?)?
+  var tried: [[String]?] = []
+  for generator in generators {
+    let witness = generator.witness(for: starter, of: expectation)
+    if tried.contains(where: { $0 == witness }) {
+      continue
+    }
+    tried.append(witness)
+    let verdict = check(starter, of: expectation, witness: witness, source: source, offset: offset)
+    if case .accepted = verdict {
+      return (verdict, witness)
+    }
+    first = first ?? (verdict, witness)
+  }
+  return first!
+}
+
 func runOracle(expectations: [Expectation], grammar: Grammar, source: String, offset: Int) {
-  let generator = WitnessGenerator(grammar: grammar)
+  let generators = witnessGenerators(grammar: grammar)
   for expectation in expectations {
     var accepted = 0
     var failures: [String] = []
     var skipped: [String] = []
     for starter in expectation.starters.sorted(by: { $0.description < $1.description }) {
-      let witness = generator.witness(for: starter, of: expectation)
+      let (verdict, witness) = check(starter, of: expectation, generators: generators, source: source, offset: offset)
       let written = witness.map { "'\(joinTokens($0))'" } ?? "no witness"
-      switch check(starter, of: expectation, witness: witness, source: source, offset: offset) {
+      switch verdict {
       case .accepted:
         accepted += 1
       case .misplaced(let chain):

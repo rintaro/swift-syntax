@@ -88,7 +88,9 @@ final class Grammar {
   private var holdersWithRestrictions: Set<SlotName> = []
   private var wrapperRules: [SyntaxNodeKind: (only: Set<SyntaxNodeKind>, unless: Condition?)] = [:]
   private(set) var choiceRules: [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
-  private var additionalStarters: [SlotName: [Starter: [String]]] = [:]
+  private var additionalStarters: [SlotName: [Starter: [[String]]]] = [:]
+  /// The number of witness variants: the most alternatives of a witness.
+  private(set) var witnessVariantCount = 1
   private var elementStarters: [SyntaxNodeKind: (first: Set<Starter>, later: Set<Starter>)] = [:]
   private var prerequisites: [String: String] = [:]
   private var nonEmptyKinds: Set<SyntaxNodeKind> = []
@@ -148,6 +150,7 @@ final class Grammar {
         wrapperRules[wrapper] = (only, condition)
       case .additionalStarters(let slot, let starters):
         additionalStarters[slot, default: [:]].merge(starters) { $1 }
+        witnessVariantCount = max(witnessVariantCount, starters.values.map(\.count).max() ?? 1)
       case .elementStarters(let kind, let first, let later):
         elementStarters[kind] = (first, later)
       case .requires(let child, let earlier):
@@ -246,8 +249,10 @@ final class Grammar {
         }
       case .additionalStarters(let slot, let witnesses):
         checkSlot(slot)
-        for (starter, witness) in witnesses where witness.first != tokenSpelling(of: starter) {
-          problems.append("the witness of \(starter) in \(slot) doesn't start with it")
+        for (starter, alternatives) in witnesses {
+          if alternatives.isEmpty || alternatives.contains(where: { $0.first != tokenSpelling(of: starter) }) {
+            problems.append("a witness of \(starter) in \(slot) doesn't start with it")
+          }
         }
       case .elementStarters(let kind, _, _):
         checkCollection(kind)
@@ -358,8 +363,8 @@ final class Grammar {
 
   /// The witness of a starter that a slot accepts in addition to those of its
   /// kind.
-  func additionalStarterWitness(for starter: Starter, slot: SlotName) -> [String]? {
-    additionalStarters[slot]?[starter]
+  func additionalStarterWitness(for starter: Starter, slot: SlotName, variant: Int) -> [String]? {
+    additionalStarters[slot]?[starter].map { $0[min(variant, $0.count - 1)] }
   }
 
   /// The context that a slot starts, given the node holding it, if any.

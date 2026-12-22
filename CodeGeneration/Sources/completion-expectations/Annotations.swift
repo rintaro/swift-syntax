@@ -123,8 +123,9 @@ enum Annotation {
   /// nearest enclosing node of the kind `enclosing`.
   case choiceByEnclosing(SlotName, enclosing: SyntaxNodeKind, [SyntaxNodeKind: String])
   /// Starters a slot accepts in addition to those of its kind, each the whole
-  /// node, with its witness.
-  case additionalStarters(SlotName, [Starter: [String]])
+  /// node, with alternative witnesses where the witness depends on the text
+  /// after the position.
+  case additionalStarters(SlotName, [Starter: [[String]]])
   /// The starters of the first element of a collection, and of the others.
   case elementStarters(SyntaxNodeKind, first: Set<Starter>, later: Set<Starter>)
   /// A child, by name in any node, can be present only if the earlier child is.

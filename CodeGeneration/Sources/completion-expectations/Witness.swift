@@ -91,8 +91,12 @@ final class WitnessGenerator {
   /// Witnesses being computed, to cut cycles through left-recursive nodes.
   private var inProgress: Set<WitnessKey> = []
 
-  init(grammar: Grammar) {
+  /// Which of the alternative witnesses of annotations to use.
+  let variant: Int
+
+  init(grammar: Grammar, variant: Int = 0) {
     self.grammar = grammar
+    self.variant = variant
     computeShortest()
   }
 
@@ -252,7 +256,7 @@ final class WitnessGenerator {
       // A starter the slot accepts in addition to those of its kind, e.g. an
       // operator reference as a whole argument, is the whole node.
       let slot = SlotName(owner, child.identifier.text)
-      if let witness = grammar.additionalStarterWitness(for: starter, slot: slot) {
+      if let witness = grammar.additionalStarterWitness(for: starter, slot: slot, variant: variant) {
         return witness
       }
       // Elements with restrictions of their own in this slot can start with

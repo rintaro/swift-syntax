@@ -387,7 +387,8 @@ final class ExpectationWalker {
               starters: starters,
               nodeKind: self.kind(of: owner) ?? kind,
               nodeStart: start(of: owner, at: boundary),
-              witnessSource: .kind(base)
+              witnessSource: slot.flatMap { slot in ownerKind.map { .children([slot.child], owner: $0) } }
+                ?? .kind(base)
             )
           )
         } else if let slots = slots(of: parent), let index = slots.firstIndex(where: { $0.raw?.id == current.raw.id }) {

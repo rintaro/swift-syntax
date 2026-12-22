@@ -134,7 +134,7 @@ private struct FailureGroup {
 func runCorpus(files: [String]) throws {
   let grammar = Grammar()
   let walker = ExpectationWalker(grammar: grammar)
-  let generator = WitnessGenerator(grammar: grammar)
+  let generators = witnessGenerators(grammar: grammar)
 
   var positions = 0
   var noBoundary = 0
@@ -191,8 +191,7 @@ func runCorpus(files: [String]) throws {
       }
       for expectation in expectations {
         for starter in expectation.starters {
-          let witness = generator.witness(for: starter, of: expectation)
-          let verdict = check(starter, of: expectation, witness: witness, source: snippet, offset: offset)
+          let (verdict, _) = check(starter, of: expectation, generators: generators, source: snippet, offset: offset)
           let kind: String
           switch verdict {
           case .accepted:

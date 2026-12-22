@@ -48,5 +48,6 @@ let nameReferenceAnnotations: [Annotation] = [
     heldBy: SlotName(.keyPathPropertyComponent, "declName"),
     .excluding([.token("binaryOperator"), .token("dollarIdentifier")])
   ),
-  .additionalStarters(SlotName(.labeledExpr, "expression"), [.token("binaryOperator"): ["+", ","]]),
+  // ',' if the closing parenthesis follows, ')' if it's missing.
+  .additionalStarters(SlotName(.labeledExpr, "expression"), [.token("binaryOperator"): [["+", ","], ["+", ")"]]]),
 ]
