@@ -217,7 +217,7 @@ func runCorpus(files: [String]) throws {
             "\(kind): \(starter) in \(expectation.nodeKind.syntaxNodeType) (\(expectation.kind.rawValue)\(replacing))"
           var group = groups[key, default: FailureGroup()]
           if isRecovery { group.recovery += 1 } else { group.clean += 1 }
-          if group.examples.count < 3 {
+          if group.examples.count < (ProcessInfo.processInfo.environment["CORPUS_ALL"] != nil ? 1000 : 3) {
             group.examples.append("\(file):\(marker.name)")
           }
           groups[key] = group

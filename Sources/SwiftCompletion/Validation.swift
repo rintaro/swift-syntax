@@ -116,6 +116,10 @@ extension CompletionGrammar {
         for kind in [wrapper] + Array(only) where !contains(kind) {
           problems.append("\(kind.syntaxNodeType) isn't a node kind of the grammar")
         }
+      case .wrappedStarters(let wrapper, _, let wrapping, _):
+        for kind in [wrapper].compactMap({ $0 }) + Array(wrapping ?? []) where !contains(kind) {
+          problems.append("\(kind.syntaxNodeType) isn't a node kind of the grammar")
+        }
       case .additionalStarters(let property, _):
         check(property)
       case .elementStarters(let kind, _, _):

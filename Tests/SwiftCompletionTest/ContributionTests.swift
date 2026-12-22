@@ -148,6 +148,31 @@ final class ContributionTests: XCTestCase {
     )
   }
 
+  /// A trailing closure attaches to a call, but not to a literal, a key path,
+  /// or a call formed by a trailing closure without an argument list.
+  func testTrailingClosureAfter() throws {
+    func offersTrailingClosure(_ source: String) throws -> Bool {
+      try plan(source).tokens.contains { $0.starter.description == "{" }
+    }
+    XCTAssertTrue(try offersTrailingClosure("foo1️⃣"))
+    XCTAssertTrue(try offersTrailingClosure("foo() {1} 1️⃣"))
+    XCTAssertFalse(try offersTrailingClosure("x == \"\"1️⃣"))
+    XCTAssertFalse(try offersTrailingClosure("func f() {\n  123\n  1️⃣\n}"))
+    XCTAssertFalse(try offersTrailingClosure("let _ = \\Person1️⃣"))
+    XCTAssertFalse(try offersTrailingClosure("foo {1} 1️⃣"))
+  }
+
+  /// An expression that is a statement isn't extended, e.g. 'if true {}'.
+  func testStatementIsNotExtended() throws {
+    let plan = try plan("func f() {\n  if true {}\n  1️⃣\n}")
+    XCTAssertFalse(
+      plan.contributions.contains {
+        if case .members = $0.kind { return true }
+        return false
+      }
+    )
+  }
+
   /// The contributions of one expectation are in the order of their kinds,
   /// and lookups in the order of their roles.
   func testContributionOrder() throws {

@@ -146,6 +146,12 @@ public enum CompletionCondition: CaseIterable, Sendable {
   /// A type expression after 'as' or 'is' in a sequence expression, where
   /// the parser parses a type, not an expression.
   case typeOperand
+  /// A call whose trailing closure has no argument list before it, e.g.
+  /// 'foo {}'.
+  case bareTrailingClosureCall
+  /// An expression that is a statement, e.g. an 'if' at the start of a
+  /// statement.
+  case expressionStatement
 
   func holds(on node: Syntax) -> Bool {
     switch self {
@@ -164,6 +170,13 @@ public enum CompletionCondition: CaseIterable, Sendable {
         return false
       }
       return [.unresolvedAsExpr, .unresolvedIsExpr].contains(elements[index - 1].kind)
+    case .bareTrailingClosureCall:
+      guard let call = node.as(FunctionCallExprSyntax.self) else {
+        return false
+      }
+      return call.leftParen == nil && call.trailingClosure != nil
+    case .expressionStatement:
+      return node.parent?.kind == .expressionStmt
     }
   }
 }
@@ -590,6 +603,27 @@ public final class CompletionGrammar: @unchecked Sendable {
 
   // MARK: Wrappers
 
+  /// The starters of a wrapper wrapping a node of `kind`, with the
+  /// restrictions for the wrapped node.
+  private func restrictedWrapperStarters(
+    _ starters: Set<CompletionStarter>,
+    wrapper: SyntaxKind,
+    wrapping kind: SyntaxKind,
+    conditions: Set<CompletionCondition>
+  ) -> Set<CompletionStarter> {
+    var result = starters
+    for rule in rules.wrappedStarterRules
+    where (rule.wrapper.map { $0 == wrapper } ?? true) && (rule.wrapping.map { $0.contains(kind) } ?? true)
+      && (rule.condition.map { conditions.contains($0) } ?? true)
+    {
+      switch rule.restriction {
+      case .excluding(let excluded): result.subtract(excluded)
+      case .only(let allowed): result.formIntersection(allowed)
+      }
+    }
+    return result
+  }
+
   /// A node kind that can wrap a node as its first child, with the starters of
   /// its slots after the wrapped node.
   struct Wrapper {
@@ -628,8 +662,9 @@ public final class CompletionGrammar: @unchecked Sendable {
       var site = Site.anywhere
       site.isAfterBlankLine = isAfterBlankLine
       let (starters, _) = startersOfSequence(rest, owner: wrapperKind, in: context, at: site)
-      if !starters.isEmpty {
-        result.append(Wrapper(kind: wrapperKind, starters: starters, slots: rest))
+      let restricted = restrictedWrapperStarters(starters, wrapper: wrapperKind, wrapping: kind, conditions: conditions)
+      if !restricted.isEmpty {
+        result.append(Wrapper(kind: wrapperKind, starters: restricted, slots: rest))
       }
     }
     if base == .expr {
@@ -637,7 +672,15 @@ public final class CompletionGrammar: @unchecked Sendable {
       let starters = rules.sequenceContinuationKinds.reduce(into: Set<CompletionStarter>()) {
         $0.formUnion(first(of: $1, in: context))
       }
-      result.append(Wrapper(kind: .sequenceExpr, starters: starters, slots: []))
+      let restricted = restrictedWrapperStarters(
+        starters,
+        wrapper: .sequenceExpr,
+        wrapping: kind,
+        conditions: conditions
+      )
+      if !restricted.isEmpty {
+        result.append(Wrapper(kind: .sequenceExpr, starters: restricted, slots: []))
+      }
     }
     return result.sorted { "\($0.kind)" < "\($1.kind)" }
   }

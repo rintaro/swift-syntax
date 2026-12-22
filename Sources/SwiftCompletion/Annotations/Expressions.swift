@@ -75,6 +75,22 @@ let expressionAnnotations: [Annotation] = [
     heldBy: nil,
     .excluding([.keyword(.`throws`), .token(.arrow), .keyword(.`in`)])
   ),
+  // The parser attaches no trailing closure to a literal or a key path: '1 {}'
+  // is two statements. A macro expansion takes its own trailing closure.
+  .wrappedStarters(
+    .functionCallExpr,
+    .excluding([.token(.leftBrace)]),
+    wrapping: [
+      .booleanLiteralExpr, .floatLiteralExpr, .integerLiteralExpr, .nilLiteralExpr, .regexLiteralExpr,
+      .stringLiteralExpr, .keyPathExpr, .macroExpansionExpr,
+    ]
+  ),
+  // A call formed by a trailing closure without an argument list takes no
+  // other unlabeled closure: 'foo {1} {2}' is two statements, while
+  // 'foo() {1} {2}' calls the call.
+  .wrappedStarters(.functionCallExpr, .excluding([.token(.leftBrace)]), when: .bareTrailingClosureCall),
+  // An expression that is a statement, e.g. 'if true {}', isn't extended.
+  .wrappedStarters(nil, .only([]), when: .expressionStatement),
   // Generic arguments follow a name: 'foo<Int>', 'self<Int>', 'a.b<Int>', but
   // not 'foo()<Int>', 'super<Int>' or '.foo<Int>'.
   .wraps(.genericSpecializationExpr, only: [.declReferenceExpr, .memberAccessExpr], unless: .memberAccessWithoutBase),

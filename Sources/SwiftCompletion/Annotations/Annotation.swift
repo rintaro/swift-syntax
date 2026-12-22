@@ -114,6 +114,15 @@ enum Annotation: Sendable {
   /// The wrapper only wraps nodes of the kinds, and not where the condition
   /// holds on the wrapped node, if given.
   case wraps(SyntaxKind, only: Set<SyntaxKind>, unless: CompletionCondition? = nil)
+  /// Restricts the starters of a wrapper, or of any wrapper if `nil`, where
+  /// it wraps a node of the kinds, if given, and where the condition holds on
+  /// the wrapped node, if given.
+  case wrappedStarters(
+    SyntaxKind?,
+    Restriction,
+    wrapping: Set<SyntaxKind>? = nil,
+    when: CompletionCondition? = nil
+  )
   /// Starters a slot accepts in addition to those of its kind, each the whole
   /// node.
   case additionalStarters(AnySyntaxProperty, Set<CompletionStarter>)
@@ -222,6 +231,13 @@ struct CompiledAnnotations {
     let context: CompletionContext?
   }
 
+  struct WrappedStarterRule {
+    let wrapper: SyntaxKind?
+    let restriction: Restriction
+    let wrapping: Set<SyntaxKind>?
+    let condition: CompletionCondition?
+  }
+
   struct RoleRule {
     let heldBy: AnySyntaxProperty?
     let role: IdentifierRole
@@ -246,6 +262,7 @@ struct CompiledAnnotations {
   var notAfterBlankLineSlots: Set<AnySyntaxProperty> = []
   var lineStartStarters: Set<CompletionStarter> = []
   var newlineSeparatedKinds: Set<SyntaxKind> = []
+  var wrappedStarterRules: [WrappedStarterRule] = []
   var lineEndSlots: Set<AnySyntaxProperty> = []
   var contextSlots: [(context: CompletionContext, slot: AnySyntaxProperty, condition: CompletionCondition?)] = []
   var contextBoundaries: Set<SyntaxKind> = []
@@ -286,6 +303,10 @@ struct CompiledAnnotations {
         readings[kind, default: []].append((other, after))
       case .wraps(let wrapper, let only, let condition):
         wrapperRules[wrapper] = (only, condition)
+      case .wrappedStarters(let wrapper, let restriction, let wrapping, let condition):
+        wrappedStarterRules.append(
+          WrappedStarterRule(wrapper: wrapper, restriction: restriction, wrapping: wrapping, condition: condition)
+        )
       case .additionalStarters(let slot, let starters):
         additionalStarters[slot, default: []].formUnion(starters)
       case .elementStarters(let kind, let first, let later):
