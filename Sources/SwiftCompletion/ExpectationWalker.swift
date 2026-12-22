@@ -206,6 +206,24 @@ public final class ExpectationWalker {
     return result
   }
 
+  /// Whether the missing tokens right after the position are closing
+  /// delimiters, e.g. the ')' of 'foo(bar()|'.
+  private func isOnlyClosingDelimiterMissing(_ boundary: Boundary) -> Bool {
+    let closing: Set<TokenKind> = [.rightParen, .rightSquare, .rightBrace, .rightAngle]
+    var token = boundary.previous?.nextToken(viewMode: .all)
+    var found = false
+    while let current = token, current.id != boundary.next.id {
+      if current.presence == .missing {
+        guard closing.contains(current.tokenKind) else {
+          return false
+        }
+        found = true
+      }
+      token = current.nextToken(viewMode: .all)
+    }
+    return found
+  }
+
   /// The expectations of what's written at the position.
   private func walk(_ boundary: Boundary) -> [Expectation] {
     // Each expectation is in the context of the node it comes from, e.g. the
@@ -214,13 +232,16 @@ public final class ExpectationWalker {
     isAfterBlankLine = boundary.hasBlankLineBefore
     context = self.context(of: contextNode(boundary))
     // A missing node at the position has to be written first: the nodes
-    // containing it can't be extended or followed until it is.
+    // containing it can't be extended or followed until it is. A missing
+    // closing delimiter doesn't close what's before it, which can still be
+    // extended or followed, e.g. the argument of 'foo(bar()|'.
     let missing = missingExpectations(boundary)
-    if !missing.isEmpty {
+    let isOpen = !missing.isEmpty && isOnlyClosingDelimiterMissing(boundary)
+    if !missing.isEmpty && !isOpen {
       return applyLineStart(missing, boundary: boundary)
     }
-    let atNext = nextSlotExpectations(boundary)
-    var result: [Expectation] = []
+    let atNext = isOpen ? [] : nextSlotExpectations(boundary)
+    var result: [Expectation] = missing
     guard let previous = boundary.previous else {
       context = .general
       return applyLineStart(
@@ -232,6 +253,11 @@ public final class ExpectationWalker {
     // Walk up the right spine: the nodes whose last present token is `previous`.
     var node: Syntax = Syntax(previous)
     while let parent = node.parent, parent.lastToken(viewMode: .sourceAccurate)?.id == previous.id {
+      // Not the node with the missing closing delimiter, which is closed
+      // first, e.g. the call of 'foo(bar()|'.
+      if isOpen && parent.lastToken(viewMode: .all)?.id != previous.id {
+        break
+      }
       // A node ending with its line isn't continued on the next one.
       if !(boundary.hasNewlineBefore && isInLineEndSlot(parent)) {
         context = self.context(of: parent)
@@ -239,8 +265,9 @@ public final class ExpectationWalker {
       }
       node = parent
     }
-    // The first node that extends past the position.
-    if let container = node.parent {
+    // The first node that extends past the position, unless that's the node
+    // with the missing closing delimiter, whose expectation is the delimiter.
+    if !isOpen, let container = node.parent {
       context = self.context(of: container)
       result += containerExpectations(container: container, boundary: boundary)
     }

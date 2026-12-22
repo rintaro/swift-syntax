@@ -92,6 +92,32 @@ final class ContributionTests: XCTestCase {
     XCTAssertFalse(starters.contains(.keyword(.subscript)))
   }
 
+  /// Before a missing closing delimiter, what's before it is still open: the
+  /// argument of 'foo(bar()' can be extended or followed by another, and
+  /// the call is closed first.
+  func testBeforeMissingClosingDelimiter() throws {
+    let plan = try plan("func f() {\n  foo(bar()1️⃣\n}")
+    let starters = Set(plan.tokens.map(\.starter.description))
+    XCTAssertTrue(starters.isSuperset(of: ["!", "?"]), "\(starters)")
+    let members = plan.contributions.compactMap { contribution -> String? in
+      if case .members(let base) = contribution.kind { return base.trimmedDescription }
+      return nil
+    }
+    XCTAssertEqual(members, ["bar()"])
+    XCTAssertTrue(
+      plan.contributions.contains {
+        if case .operators(let base) = $0.kind { return base.trimmedDescription == "bar()" }
+        return false
+      }
+    )
+    XCTAssertTrue(
+      plan.contributions.contains {
+        if case .subscriptPattern(let base) = $0.kind { return base.trimmedDescription == "bar()" }
+        return false
+      }
+    )
+  }
+
   /// The contributions of one expectation are in the order of their kinds,
   /// and lookups in the order of their roles.
   func testContributionOrder() throws {
