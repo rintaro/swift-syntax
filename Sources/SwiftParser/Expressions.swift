@@ -2940,7 +2940,9 @@ extension Parser.Lookahead {
 
     // Parse the func-signature-result, if present.
     if lookahead.consume(if: .arrow) != nil {
-      guard lookahead.canParseType() else {
+      // A missing return type before 'in', e.g. '{ () -> in }', is still a
+      // closure signature, which recovers better than an arrow expression.
+      guard lookahead.at(.keyword(.in)) || lookahead.canParseType() else {
         return false
       }
 
