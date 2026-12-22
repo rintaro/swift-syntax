@@ -211,7 +211,9 @@ func runCorpus(files: [String]) throws {
           case .notAToken: kind = "not a token"
           }
           if isRecovery { checked.recovery += 1 } else { checked.clean += 1 }
-          let key = "\(kind): \(starter) in \(expectation.nodeKind.syntaxNodeType) (\(expectation.kind.rawValue))"
+          let replacing = expectation.replacedRange == nil ? "" : ", replacing"
+          let key =
+            "\(kind): \(starter) in \(expectation.nodeKind.syntaxNodeType) (\(expectation.kind.rawValue)\(replacing))"
           var group = groups[key, default: FailureGroup()]
           if isRecovery { group.recovery += 1 } else { group.clean += 1 }
           if group.examples.count < 3 {

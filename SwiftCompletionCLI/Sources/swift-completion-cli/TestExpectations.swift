@@ -168,11 +168,11 @@ func runTestExpectations(files: [String]) throws {
       var offered = Set<Family>()
       let plan = walker.plan(at: boundary)
       for keyword in plan.keywords {
-        let name = keyword.description
+        let name = keyword.starter.description
         offered.insert(.keyword(name.hasPrefix("#") ? String(name.dropFirst()) : name))
       }
-      for token in plan.tokens where ["?", "!"].contains(token.description) {
-        offered.insert(.postfix(token.description))
+      for token in plan.tokens where ["?", "!"].contains(token.starter.description) {
+        offered.insert(.postfix(token.starter.description))
       }
       for contribution in plan.contributions {
         switch contribution.kind {

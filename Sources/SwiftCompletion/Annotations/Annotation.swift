@@ -74,6 +74,9 @@ enum LayoutRule: Sendable {
   case lineStart(Set<CompletionStarter>)
   /// The elements of the collections are separated by a newline or ';'.
   case newlineSeparated(Set<SyntaxKind>)
+  /// The node in each of the slots ends with its line: nothing in it is
+  /// extended or continued after a newline.
+  case lineEnd(slots: Set<AnySyntaxProperty>)
 }
 
 enum Annotation: Sendable {
@@ -239,6 +242,7 @@ struct CompiledAnnotations {
   var notAfterBlankLineSlots: Set<AnySyntaxProperty> = []
   var lineStartStarters: Set<CompletionStarter> = []
   var newlineSeparatedKinds: Set<SyntaxKind> = []
+  var lineEndSlots: Set<AnySyntaxProperty> = []
   var contextSlots: [(context: CompletionContext, slot: AnySyntaxProperty, condition: CompletionCondition?)] = []
   var contextBoundaries: Set<SyntaxKind> = []
 
@@ -292,6 +296,8 @@ struct CompiledAnnotations {
         lineStartStarters.formUnion(starters)
       case .layout(.newlineSeparated(let kinds)):
         newlineSeparatedKinds.formUnion(kinds)
+      case .layout(.lineEnd(let slots)):
+        lineEndSlots.formUnion(slots)
       case .contextSlots(let context, let slots, let boundaries):
         contextSlots += slots.map { (context, $0.0, $0.1) }
         contextBoundaries.formUnion(boundaries)

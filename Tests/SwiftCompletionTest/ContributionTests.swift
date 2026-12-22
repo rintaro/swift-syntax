@@ -60,7 +60,7 @@ final class ContributionTests: XCTestCase {
       }
     )
     XCTAssertTrue(plan.contributions.contains { $0.kind == .lookup(.valueReference) })
-    XCTAssertTrue(plan.keywords.contains(.keyword(.func)))
+    XCTAssertTrue(plan.keywords.contains { $0.starter == .keyword(.func) && $0.replacedRange == nil })
   }
 
   /// A member name: the members of the base.
@@ -105,7 +105,7 @@ final class ContributionTests: XCTestCase {
       return nil
     }
     XCTAssertEqual(decls, ["class"])
-    XCTAssertTrue(plan.keywords.contains(.keyword(.func)))
+    XCTAssertTrue(plan.keywords.contains { $0.starter == .keyword(.func) && $0.replacedRange == nil })
   }
 
   /// No overrides in a function body.

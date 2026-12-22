@@ -29,7 +29,7 @@ public struct Expectation {
   public let kind: Kind
   /// Where the expectation comes from, e.g. 'FunctionCallExprSyntax.additionalTrailingClosures'.
   public let source: String
-  @_spi(RawSyntax) public let starters: Set<CompletionStarter>
+  @_spi(RawSyntax) public internal(set) var starters: Set<CompletionStarter>
   /// The node a starter written at the position becomes part of: the node with
   /// the open slot, the collection, the wrapper, or the parent of the missing
   /// node.
@@ -45,20 +45,36 @@ public struct Expectation {
   /// the missing name of the member access in 'foo.'. It decides the role of
   /// identifier starters.
   var site: Site? = nil
+  /// The text before the position that a starter replaces: the whitespace
+  /// that a token written without trivia before it erases, e.g. ' ' for '!'
+  /// in 'foo |', or the '#' that a directive spelled with it replaces, e.g.
+  /// for '#if' at '#|'. `nil` if a starter is inserted at the position.
+  public internal(set) var replacedRange: Range<AbsolutePosition>? = nil
 }
 
 extension Expectation {
   func filtering(_ isIncluded: (CompletionStarter) -> Bool) -> Expectation {
-    Expectation(
-      kind: kind,
-      source: source,
-      starters: starters.filter(isIncluded),
-      nodeKind: nodeKind,
-      nodeStart: nodeStart,
-      anchor: anchor,
-      witnessSource: witnessSource,
-      site: site
-    )
+    var result = self
+    result.starters = starters.filter(isIncluded)
+    return result
+  }
+}
+
+extension Expectation {
+  /// The expectation of a token spelled with '#' and more, e.g. '#if',
+  /// written in place of the '#' in `replaced`.
+  func continuingPound(replacing replaced: Range<AbsolutePosition>) -> Expectation? {
+    var result = filtering { starter in
+      guard case .token(let kind) = starter, let text = kind.defaultText.map({ String(syntaxText: $0) }) else {
+        return false
+      }
+      return text.hasPrefix("#") && text != "#"
+    }
+    guard !result.starters.isEmpty else {
+      return nil
+    }
+    result.replacedRange = replaced
+    return result
   }
 }
 
@@ -84,6 +100,10 @@ public struct Boundary {
   public let hasNewlineBefore: Bool
   /// Whether that trivia contains a blank line.
   public let hasBlankLineBefore: Bool
+  /// Where that trivia starts if it's only spaces and tabs, which a token
+  /// written without trivia before it can erase. Not across a newline or a
+  /// comment.
+  public let erasableTriviaStart: AbsolutePosition?
   /// The position.
   public let position: AbsolutePosition
 
@@ -112,6 +132,7 @@ public struct Boundary {
     // The position can be between two newlines of one piece, e.g. in
     // 'foo⏎|⏎bar'.
     var newlines = 0
+    var isHorizontalWhitespace = true
     var pieceStart = previous?.endPositionBeforeTrailingTrivia ?? next.position
     for piece in (previous?.trailingTrivia.pieces ?? []) + next.leadingTrivia.pieces where pieceStart < offset {
       let length = min(piece.sourceLength.utf8Length, offset.utf8Offset - pieceStart.utf8Offset)
@@ -123,10 +144,16 @@ public struct Boundary {
       default:
         break
       }
+      switch piece {
+      case .spaces, .tabs: break
+      default: isHorizontalWhitespace = false
+      }
       pieceStart += piece.sourceLength
     }
     self.hasNewlineBefore = newlines > 0
     self.hasBlankLineBefore = newlines >= 2
+    self.erasableTriviaStart =
+      hasTriviaBefore && isHorizontalWhitespace ? previous?.endPositionBeforeTrailingTrivia : nil
   }
 }
 
@@ -160,7 +187,27 @@ public final class ExpectationWalker {
     self.grammar = grammar
   }
 
+  /// The expectations at the position: what can be written at it, and what
+  /// can replace the text before it, i.e. whitespace before a token written
+  /// without trivia before it, or a '#' that a directive spelled with it
+  /// replaces. A word before the position is complete: the position continues
+  /// it.
   public func expectations(at boundary: Boundary) -> [Expectation] {
+    var result = walk(boundary)
+    // '#' right before the position, which the parser takes as the start of
+    // a macro expansion, can be the start of a directive, e.g. '#if'.
+    if let pound = boundary.previous, pound.tokenKind == .pound, !boundary.hasTriviaBefore,
+      let tree = boundary.next.root.as(SourceFileSyntax.self),
+      let start = Boundary(tree: tree, offset: pound.positionAfterSkippingLeadingTrivia)
+    {
+      let replaced = pound.positionAfterSkippingLeadingTrivia..<boundary.position
+      result += walk(start).compactMap { $0.continuingPound(replacing: replaced) }
+    }
+    return result
+  }
+
+  /// The expectations of what's written at the position.
+  private func walk(_ boundary: Boundary) -> [Expectation] {
     // Each expectation is in the context of the node it comes from, e.g. the
     // slot of the next token can be in a matching pattern while the node
     // before the position isn't.
@@ -185,8 +232,11 @@ public final class ExpectationWalker {
     // Walk up the right spine: the nodes whose last present token is `previous`.
     var node: Syntax = Syntax(previous)
     while let parent = node.parent, parent.lastToken(viewMode: .sourceAccurate)?.id == previous.id {
-      context = self.context(of: parent)
-      result += spineExpectations(parent, boundary: boundary)
+      // A node ending with its line isn't continued on the next one.
+      if !(boundary.hasNewlineBefore && isInLineEndSlot(parent)) {
+        context = self.context(of: parent)
+        result += spineExpectations(parent, boundary: boundary)
+      }
       node = parent
     }
     // The first node that extends past the position.
@@ -215,6 +265,24 @@ public final class ExpectationWalker {
       + atNext.filter { next in
         !expectations.contains { $0.nodeKind == next.nodeKind && $0.nodeStart == next.nodeStart }
       }
+  }
+
+  /// Whether the node is, or is in, a node held by a slot whose node ends
+  /// with its line, e.g. the condition of '#if'.
+  private func isInLineEndSlot(_ node: Syntax) -> Bool {
+    guard !grammar.rules.lineEndSlots.isEmpty else {
+      return false
+    }
+    var current = node
+    while let parent = current.parent {
+      if let property = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id })?.child.property,
+        grammar.rules.lineEndSlots.contains(property)
+      {
+        return true
+      }
+      current = parent
+    }
+    return false
   }
 
   // MARK: Identifier roles
@@ -706,8 +774,14 @@ public final class ExpectationWalker {
       }
     }
     for wrapper in wrappers {
+      // A wrapper written without trivia before it, e.g. '!' in 'foo!',
+      // replaces whitespace before the position.
+      var replacedRange: Range<AbsolutePosition>? = nil
       if boundary.hasTriviaBefore && grammar.requiresNoTriviaBefore(wrapper: wrapper.kind) {
-        continue
+        guard let start = boundary.erasableTriviaStart else {
+          continue
+        }
+        replacedRange = start..<boundary.position
       }
       let starters =
         boundary.hasNewlineBefore
@@ -721,7 +795,8 @@ public final class ExpectationWalker {
           nodeStart: wrapper.kind == .sequenceExpr ? (spineSequence ?? node).position : node.position,
           anchor: .wrap(node),
           witnessSource: wrapper.kind == .sequenceExpr
-            ? .sequenceContinuation : .children(wrapper.slots, owner: wrapper.kind)
+            ? .sequenceContinuation : .children(wrapper.slots, owner: wrapper.kind),
+          replacedRange: replacedRange
         )
       )
     }

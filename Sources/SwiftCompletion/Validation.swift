@@ -129,7 +129,7 @@ extension CompletionGrammar {
         }
       case .nonEmpty(let kinds), .layout(.newlineSeparated(let kinds)):
         kinds.forEach(checkCollection)
-      case .layout(.notAfterBlankLine(let slots)):
+      case .layout(.notAfterBlankLine(let slots)), .layout(.lineEnd(let slots)):
         slots.forEach(check)
       case .layout(.noTriviaBefore), .layout(.noNewlineBefore), .layout(.lineStart):
         break

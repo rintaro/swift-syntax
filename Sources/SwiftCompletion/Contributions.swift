@@ -107,18 +107,36 @@ public struct Contribution: Hashable, CustomStringConvertible {
 
   public let kind: Kind
   public let anchor: CompletionAnchor
+  /// The text before the position that a result replaces, e.g. whitespace
+  /// before a postfix '!'; `nil` if it's inserted at the position.
+  public let replacedRange: Range<AbsolutePosition>?
 
-  public var description: String { "\(kind) at \(anchor)" }
+  public var description: String { "\(kind) at \(anchor)\(describeReplacement(replacedRange))" }
+}
+
+/// A keyword or token to offer, and the text before the position it replaces.
+@_spi(RawSyntax)
+public struct PlannedStarter: Hashable, CustomStringConvertible {
+  public let starter: CompletionStarter
+  /// The text before the position the starter replaces, e.g. '#' for '#if';
+  /// `nil` if it's inserted at the position.
+  public let replacedRange: Range<AbsolutePosition>?
+
+  public var description: String { "\(starter)\(describeReplacement(replacedRange))" }
+}
+
+private func describeReplacement(_ range: Range<AbsolutePosition>?) -> String {
+  range.map { " (replace \($0.upperBound.utf8Offset - $0.lowerBound.utf8Offset))" } ?? ""
 }
 
 /// What completion offers at a position: the keywords, the other tokens worth
 /// offering, and the semantic contributions with their anchors.
 public struct CompletionPlan {
   /// Keywords and directives, e.g. `func` and `#if`.
-  @_spi(RawSyntax) public var keywords: Set<CompletionStarter> = []
+  @_spi(RawSyntax) public var keywords: Set<PlannedStarter> = []
   /// Other tokens that continue the expression before the position, e.g. '!'
-  /// and '?', with the expectation they come from.
-  @_spi(RawSyntax) public var tokens: Set<CompletionStarter> = []
+  /// and '?'.
+  @_spi(RawSyntax) public var tokens: Set<PlannedStarter> = []
   public var contributions: [Contribution] = []
 }
 
@@ -132,20 +150,22 @@ extension ExpectationWalker {
   public func plan(for expectations: [Expectation]) -> CompletionPlan {
     var plan = CompletionPlan()
     var seen = Set<Contribution>()
+    var replacedRange: Range<AbsolutePosition>? = nil
     func add(_ kind: Contribution.Kind, _ anchor: CompletionAnchor) {
-      let contribution = Contribution(kind: kind, anchor: anchor)
+      let contribution = Contribution(kind: kind, anchor: anchor, replacedRange: replacedRange)
       if seen.insert(contribution).inserted {
         plan.contributions.append(contribution)
       }
     }
     for expectation in expectations {
       let anchor = expectation.anchor
+      replacedRange = expectation.replacedRange
       for starter in expectation.starters {
         switch starter {
         case .keyword(let keyword):
           // Underscored keywords are legacy or internal spellings.
           if !String(syntaxText: keyword.defaultText).hasPrefix("_") {
-            plan.keywords.insert(starter)
+            plan.keywords.insert(PlannedStarter(starter: starter, replacedRange: replacedRange))
           }
           // Members can start with an override of a member of a supertype.
           if keyword == .func, let decl = memberDeclGroup(of: anchor) {
@@ -165,9 +185,9 @@ extension ExpectationWalker {
             add(.operators(base: anchor.node), anchor)
           case (_, _) where starter.description.hasPrefix("#") && starter.description.count > 1:
             // Directives, which are written like keywords.
-            plan.keywords.insert(starter)
+            plan.keywords.insert(PlannedStarter(starter: starter, replacedRange: replacedRange))
           case (_, .extend):
-            plan.tokens.insert(starter)
+            plan.tokens.insert(PlannedStarter(starter: starter, replacedRange: replacedRange))
           default:
             break
           }

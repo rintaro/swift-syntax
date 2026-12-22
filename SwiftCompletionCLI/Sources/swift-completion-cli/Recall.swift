@@ -206,7 +206,10 @@ func runRecall(files: [String]) throws {
       // A walker keeps the state of its walk, so one per position.
       let walker = ExpectationWalker()
       let boundary = position.boundary
-      let offeredNames = Set(walker.expectations(at: boundary).flatMap { $0.starters.map(probeName) })
+      // Only what's inserted at the position, which is what the probes write.
+      let offeredNames = Set(
+        walker.expectations(at: boundary).filter { $0.replacedRange == nil }.flatMap { $0.starters.map(probeName) }
+      )
       let baseline = errorCount(position.parsed.tree)
       var result = RecallResult()
       result.offered = offeredNames.count

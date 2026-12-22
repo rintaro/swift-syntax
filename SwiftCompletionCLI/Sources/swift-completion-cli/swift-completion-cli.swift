@@ -64,13 +64,21 @@ struct Expectations: ParsableCommand {
     let (walker, expectations) = try expectations(source, offset: offset)
     print("Expectations:")
     for expectation in expectations {
-      print("  \(expectation.kind.rawValue): \(expectation.source)")
+      let replacing = expectation.replacedRange.map { range in
+        let start = range.lowerBound.utf8Offset
+        let end = range.upperBound.utf8Offset
+        return " (replacing '\(String(decoding: Array(source.utf8)[start..<end], as: UTF8.self))')"
+      }
+      print("  \(expectation.kind.rawValue): \(expectation.source)\(replacing ?? "")")
       print("    \(expectation.starters.map(\.description).sorted().joined(separator: " "))")
     }
     let plan = walker.plan(for: expectations)
     print("")
     print("Plan:")
-    print("  keywords: \(plan.keywords.map(\.description).sorted().joined(separator: " "))")
+    print("  keywords: \(plan.keywords.map(\.description).sorted().joined(separator: ", "))")
+    if !plan.tokens.isEmpty {
+      print("  tokens: \(plan.tokens.map(\.description).sorted().joined(separator: ", "))")
+    }
     for contribution in plan.contributions {
       print("  \(contribution)")
     }

@@ -43,6 +43,10 @@ func check(
     return .skipped
   }
   var bytes = Array(source.utf8)
+  // The text is written in place of the text it replaces, if any.
+  let replaced =
+    expectation.replacedRange.map { $0.lowerBound.utf8Offset..<$0.upperBound.utf8Offset } ?? offset..<offset
+  let offset = replaced.lowerBound
   // When the position touches the previous token, a word would merge with it,
   // and an operator continuing a sequence needs whitespace on both sides.
   if offset > 0, let first = text.utf8.first {
@@ -57,7 +61,7 @@ func check(
       text = " " + text
     }
   }
-  bytes.insert(contentsOf: Array(text.utf8), at: offset)
+  bytes.replaceSubrange(replaced, with: Array(text.utf8))
   let modified = String(decoding: bytes, as: UTF8.self)
   let tree = Parser.parse(source: modified)
   // The token written, after the space added before it, if any.

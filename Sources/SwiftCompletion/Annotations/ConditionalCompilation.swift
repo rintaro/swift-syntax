@@ -60,4 +60,7 @@ let conditionalCompilationAnnotations: [Annotation] = [
   ),
   // The directives start a line: 'x #if A' is two statements on one line.
   .layout(.lineStart([.token(.poundIf), .token(.poundElseif), .token(.poundElse), .token(.poundEndif)])),
+  // The condition ends with the line of its directive: what follows on the
+  // next line is in the clause, e.g. not a postfix '#if' of the condition.
+  .layout(.lineEnd(slots: [IfConfigClauseSyntax.layout[.condition]])),
 ]
