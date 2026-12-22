@@ -36,6 +36,9 @@ public struct Expectation {
   public let nodeKind: SyntaxKind
   /// Where that node starts. A wrapper starts where the node it wraps starts.
   public let nodeStart: AbsolutePosition
+  /// Where in the tree text written at the position goes, for the hole of a
+  /// contribution.
+  public let anchor: CompletionAnchor
   /// What a starter begins, for completing it into a witness.
   let witnessSource: WitnessSource
   /// Where the node with the slots is, for the slots of an existing node, e.g.
@@ -52,6 +55,7 @@ extension Expectation {
       starters: starters.filter(isIncluded),
       nodeKind: nodeKind,
       nodeStart: nodeStart,
+      anchor: anchor,
       witnessSource: witnessSource,
       site: site
     )
@@ -422,6 +426,7 @@ public final class ExpectationWalker {
           starters: grammar.elementStarters(of: kind, at: position, in: context),
           nodeKind: kind,
           nodeStart: parent.position,
+          anchor: .insertBefore(node),
           witnessSource: .kind(.kind(kind))
         )
       ]
@@ -437,6 +442,7 @@ public final class ExpectationWalker {
         starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent)),
         nodeKind: kind,
         nodeStart: parent.position,
+        anchor: .insertBefore(node),
         witnessSource: .children([slot.child], owner: kind),
         site: site(of: parent)
       )
@@ -505,6 +511,7 @@ public final class ExpectationWalker {
             starters: starters(of: [slots[index].child], in: owner, kind: kind),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
+            anchor: .replace(current),
             witnessSource: .children([slots[index].child], owner: kind),
             site: site(of: owner)
           )
@@ -524,6 +531,7 @@ public final class ExpectationWalker {
             starters: starters(of: children, in: owner, kind: kind),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
+            anchor: .fill(owner),
             witnessSource: .children(children, owner: kind),
             site: site(of: owner)
           )
@@ -587,6 +595,7 @@ public final class ExpectationWalker {
               starters: starters,
               nodeKind: self.kind(of: owner) ?? kind,
               nodeStart: start(of: owner, at: boundary),
+              anchor: .replace(parent),
               witnessSource: slot.flatMap { slot in ownerKind.map { .children([slot.child], owner: $0) } }
                 ?? .kind(.base(base)),
               site: slot == nil ? nil : site(of: owner)
@@ -610,6 +619,7 @@ public final class ExpectationWalker {
               starters: starters,
               nodeKind: kind,
               nodeStart: start(of: parent, at: boundary),
+              anchor: .fill(parent),
               witnessSource: .children(children, owner: kind),
               site: site(of: parent)
             )
@@ -654,6 +664,7 @@ public final class ExpectationWalker {
             starters: starters,
             nodeKind: kind,
             nodeStart: node.position,
+            anchor: .fill(node),
             witnessSource: .children(trailing.map(\.child), owner: kind),
             site: site(of: node)
           )
@@ -708,6 +719,7 @@ public final class ExpectationWalker {
           starters: starters,
           nodeKind: wrapper.kind,
           nodeStart: wrapper.kind == .sequenceExpr ? (spineSequence ?? node).position : node.position,
+          anchor: .wrap(node),
           witnessSource: wrapper.kind == .sequenceExpr
             ? .sequenceContinuation : .children(wrapper.slots, owner: wrapper.kind)
         )
@@ -725,6 +737,7 @@ public final class ExpectationWalker {
           starters: starters,
           nodeKind: reading.kind,
           nodeStart: node.position,
+          anchor: .wrap(node),
           witnessSource: .children(reading.slots, owner: reading.kind)
         )
       )
@@ -752,6 +765,7 @@ public final class ExpectationWalker {
           starters: starters,
           nodeKind: parentKind,
           nodeStart: parent.position,
+          anchor: .insertAfter(node),
           witnessSource: .kind(.kind(parentKind))
         )
       )
@@ -794,6 +808,7 @@ public final class ExpectationWalker {
         starters: starters,
         nodeKind: kind,
         nodeStart: container.position,
+        anchor: .fill(container),
         witnessSource: .children(children, owner: kind),
         site: site(of: container)
       )

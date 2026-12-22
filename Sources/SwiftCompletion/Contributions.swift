@@ -1,0 +1,248 @@
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+// Contributions: what completion offers at a position, consolidated from the
+// expectations independently of the grammar positions they come from. Each
+// semantic contribution has an anchor, where the compiler puts a hole to
+// answer it, e.g. a hole whose base is 'foo.bar()' for its members after it.
+// Keywords from all expectations merge into one set.
+
+@_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
+
+/// Where in the tree text written at the position goes, and how the compiler
+/// puts a hole there.
+public enum CompletionAnchor: Hashable, CustomStringConvertible {
+  /// Fill the empty slots of the node at the position, e.g. the arguments of
+  /// the call in 'foo(|)'.
+  case fill(Syntax)
+  /// Replace a missing node, e.g. the missing expression of 'let x = |'.
+  case replace(Syntax)
+  /// Insert a node before the node, e.g. a statement before the next one.
+  case insertBefore(Syntax)
+  /// Insert an element of a collection after the element, e.g. a statement
+  /// after the one before the position.
+  case insertAfter(Syntax)
+  /// A hole whose base is the node, in place of the node, e.g. 'foo.bar()'
+  /// for its members after it.
+  case wrap(Syntax)
+
+  /// The node of the anchor.
+  public var node: Syntax {
+    switch self {
+    case .fill(let node), .replace(let node), .insertBefore(let node), .insertAfter(let node), .wrap(let node):
+      return node
+    }
+  }
+
+  public var description: String {
+    let node = "\(node.kind.syntaxNodeType)@\(node.positionAfterSkippingLeadingTrivia.utf8Offset)"
+    switch self {
+    case .fill: return "fill \(node)"
+    case .replace: return "replace \(node)"
+    case .insertBefore: return "insert before \(node)"
+    case .insertAfter: return "insert after \(node)"
+    case .wrap: return "wrap \(node)"
+    }
+  }
+}
+
+/// A semantic contribution: what it looks up, and where.
+public struct Contribution: Hashable, CustomStringConvertible {
+  public enum Kind: Hashable, CustomStringConvertible {
+    /// Declarations found by unqualified lookup of a reference role: values,
+    /// types, macros, attributes, modules, precedence groups, statement
+    /// labels, parameters, platforms.
+    case lookup(IdentifierRole)
+    /// Members of the type of `base`, after a '.' or as a member name.
+    case members(base: Syntax)
+    /// Members of the contextual type, e.g. after '.' without a base.
+    case implicitMembers
+    /// Members of the root or value type of a key path.
+    case keyPathMembers
+    /// Member types of the type `base`.
+    case memberTypes(base: Syntax)
+    /// Operators continuing the expression `base`.
+    case operators(base: Syntax)
+    /// Argument and trailing closure labels of the call, inside its argument
+    /// list or after it: a function call, a subscript, a macro expansion, an
+    /// attribute or an interpolation.
+    case callArguments(call: Syntax)
+    /// Call patterns of `callee`, e.g. '(x: Int)' after 'foo'.
+    case callPattern(callee: Syntax)
+    /// Subscript patterns of `base`, e.g. '[index]' after 'array'.
+    case subscriptPattern(base: Syntax)
+    /// Overrides and conformances of the members of the type `decl`.
+    case overrides(decl: Syntax)
+    /// Contextual words that the grammar spells as identifiers.
+    case words(Set<String>)
+
+    public var description: String {
+      func describe(_ node: Syntax) -> String {
+        "\(node.kind.syntaxNodeType)@\(node.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      }
+      switch self {
+      case .lookup(let role): return "lookup \(role)"
+      case .members(let base): return "members of \(describe(base))"
+      case .implicitMembers: return "implicit members"
+      case .keyPathMembers: return "key path members"
+      case .memberTypes(let base): return "member types of \(describe(base))"
+      case .operators(let base): return "operators after \(describe(base))"
+      case .callArguments(let call): return "arguments of \(describe(call))"
+      case .callPattern(let callee): return "call patterns of \(describe(callee))"
+      case .subscriptPattern(let base): return "subscript patterns of \(describe(base))"
+      case .overrides(let decl): return "overrides in \(describe(decl))"
+      case .words(let words): return "words \(words.sorted().joined(separator: ", "))"
+      }
+    }
+  }
+
+  public let kind: Kind
+  public let anchor: CompletionAnchor
+
+  public var description: String { "\(kind) at \(anchor)" }
+}
+
+/// What completion offers at a position: the keywords, the other tokens worth
+/// offering, and the semantic contributions with their anchors.
+public struct CompletionPlan {
+  /// Keywords and directives, e.g. `func` and `#if`.
+  @_spi(RawSyntax) public var keywords: Set<CompletionStarter> = []
+  /// Other tokens that continue the expression before the position, e.g. '!'
+  /// and '?', with the expectation they come from.
+  @_spi(RawSyntax) public var tokens: Set<CompletionStarter> = []
+  public var contributions: [Contribution] = []
+}
+
+extension ExpectationWalker {
+  /// The completion plan at a position.
+  public func plan(at boundary: Boundary) -> CompletionPlan {
+    plan(for: expectations(at: boundary))
+  }
+
+  /// The completion plan of expectations.
+  public func plan(for expectations: [Expectation]) -> CompletionPlan {
+    var plan = CompletionPlan()
+    var seen = Set<Contribution>()
+    func add(_ kind: Contribution.Kind, _ anchor: CompletionAnchor) {
+      let contribution = Contribution(kind: kind, anchor: anchor)
+      if seen.insert(contribution).inserted {
+        plan.contributions.append(contribution)
+      }
+    }
+    for expectation in expectations {
+      let anchor = expectation.anchor
+      for starter in expectation.starters {
+        switch starter {
+        case .keyword(let keyword):
+          // Underscored keywords are legacy or internal spellings.
+          if !String(syntaxText: keyword.defaultText).hasPrefix("_") {
+            plan.keywords.insert(starter)
+          }
+          // Members can start with an override of a member of a supertype.
+          if keyword == .func, let decl = memberDeclGroup(of: anchor) {
+            add(.overrides(decl: decl), anchor)
+          }
+        case .token(let kind):
+          switch (kind, expectation.kind) {
+          case (.period, .extend):
+            add(.members(base: anchor.node), anchor)
+          case (.period, _):
+            add(.implicitMembers, anchor)
+          case (.leftParen, .extend):
+            add(.callPattern(callee: anchor.node), anchor)
+          case (.leftSquare, .extend):
+            add(.subscriptPattern(base: anchor.node), anchor)
+          case (.binaryOperator, .extend):
+            add(.operators(base: anchor.node), anchor)
+          case (_, _) where starter.description.hasPrefix("#") && starter.description.count > 1:
+            // Directives, which are written like keywords.
+            plan.keywords.insert(starter)
+          case (_, .extend):
+            plan.tokens.insert(starter)
+          default:
+            break
+          }
+        case .identifier:
+          guard let role = role(of: starter, in: expectation) else {
+            continue
+          }
+          switch role {
+          case .valueReference, .typeReference, .attributeName, .macroReference, .moduleReference,
+            .precedenceGroupReference, .statementLabelReference, .parameterReference, .platformName:
+            add(.lookup(role), anchor)
+          case .memberReference:
+            if let base = memberAccessBase(at: anchor) {
+              add(.members(base: base), anchor)
+            }
+          case .implicitMemberReference:
+            add(.implicitMembers, anchor)
+          case .keyPathMemberReference:
+            add(.keyPathMembers, anchor)
+          case .memberTypeReference:
+            if let base = anchor.node.ancestorOrSelf(mapping: { $0.as(MemberTypeSyntax.self) })?.baseType {
+              add(.memberTypes(base: Syntax(base)), anchor)
+            }
+          case .argumentLabel, .trailingClosureLabel:
+            if let call = enclosingCall(of: anchor.node) {
+              add(.callArguments(call: call), anchor)
+            }
+          case .declarationName:
+            if let decl = memberDeclGroup(of: anchor) {
+              add(.overrides(decl: decl), anchor)
+            }
+          case .word(let words):
+            add(.words(words), anchor)
+          case .none:
+            break
+          }
+        }
+      }
+    }
+    return plan
+  }
+
+  /// The base of the member access whose member name the anchor is in.
+  private func memberAccessBase(at anchor: CompletionAnchor) -> Syntax? {
+    anchor.node.ancestorOrSelf(mapping: { $0.as(MemberAccessExprSyntax.self) })?.base.map(Syntax.init)
+  }
+
+  /// The call whose arguments or trailing closures the node is in: a function
+  /// call, a subscript, a macro expansion, an attribute, or an interpolation,
+  /// which calls 'appendInterpolation'.
+  private func enclosingCall(of node: Syntax) -> Syntax? {
+    node.ancestorOrSelf { node in
+      switch node.kind {
+      case .functionCallExpr, .subscriptCallExpr, .macroExpansionExpr, .macroExpansionDecl, .attribute,
+        .expressionSegment:
+        return node
+      default: return nil
+      }
+    }
+  }
+
+  /// The type or extension whose member the anchor is a declaration of: the
+  /// nearest member block around it, unless a code block is nearer.
+  private func memberDeclGroup(of anchor: CompletionAnchor) -> Syntax? {
+    var current: Syntax? = anchor.node
+    while let node = current {
+      switch node.kind {
+      case .memberBlock:
+        return node.parent
+      case .codeBlock, .closureExpr, .accessorBlock:
+        return nil
+      default:
+        current = node.parent
+      }
+    }
+    return nil
+  }
+}

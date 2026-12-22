@@ -164,61 +164,51 @@ func runTestExpectations(files: [String]) throws {
       }
       compared += 1
 
-      // The families the walk offers.
+      // The families the plan offers.
       var offered = Set<Family>()
-      for expectation in walker.expectations(at: boundary) {
-        for starter in expectation.starters {
-          switch starter {
-          case .keyword:
-            let name = starter.description
-            offered.insert(.keyword(name))
-            // Members can start with an override of a member of a supertype.
-            if name == "func", [.memberBlockItemList, .memberBlock, .memberBlockItem].contains(expectation.nodeKind) {
-              offered.insert(.override)
-            }
-          case .token(.period):
+      let plan = walker.plan(at: boundary)
+      for keyword in plan.keywords {
+        let name = keyword.description
+        offered.insert(.keyword(name.hasPrefix("#") ? String(name.dropFirst()) : name))
+      }
+      for token in plan.tokens where ["?", "!"].contains(token.description) {
+        offered.insert(.postfix(token.description))
+      }
+      for contribution in plan.contributions {
+        switch contribution.kind {
+        case .lookup(.moduleReference):
+          offered.formUnion([.module, .reference])
+        case .lookup(.attributeName), .lookup(.platformName):
+          offered.formUnion([.attribute, .reference])
+        case .lookup:
+          offered.insert(.reference)
+        case .members:
+          if case .wrap = contribution.anchor {
             offered.insert(.dotMember)
-          case .token
-          where expectation.kind == .extend
-            && ["[", "(", "?", "!", "binaryOperator"].contains(starter.description):
-            let name = starter.description
-            offered.insert(.postfix(name))
-            // The tests list the arguments of a call with its '('.
-            if name == "(" {
-              offered.insert(.argument)
-            }
-          case .token where starter.description.hasPrefix("#"):
-            offered.insert(.keyword(String(starter.description.dropFirst())))
-          case .token:
-            break
-          case .identifier:
-            switch walker.role(of: starter, in: expectation) {
-            case .moduleReference:
-              offered.insert(.module)
-              offered.insert(.reference)
-            case .argumentLabel, .trailingClosureLabel:
-              offered.insert(.argument)
-            case .attributeName, .platformName:
-              offered.insert(.attribute)
-              offered.insert(.reference)
-            case .memberReference, .memberTypeReference, .implicitMemberReference:
-              // 'Type' and 'Protocol' of a metatype are members.
-              offered.insert(.reference)
-              offered.insert(.keyword("Type"))
-              offered.insert(.keyword("Protocol"))
-            case .word(let words):
-              for word in words {
-                offered.insert(.keyword(word))
-              }
-            case .valueReference, .keyPathMemberReference, .typeReference, .macroReference, .precedenceGroupReference,
-              .parameterReference, .statementLabelReference:
-              offered.insert(.reference)
-            case .declarationName:
-              // The name of a member: override and conformance completion.
-              offered.insert(.override)
-            case .some(.none), nil:
-              break
-            }
+          } else {
+            // A member name: 'Type' and 'Protocol' of a metatype are members.
+            offered.formUnion([.reference, .keyword("Type"), .keyword("Protocol")])
+          }
+        case .implicitMembers:
+          offered.formUnion([.dotMember, .reference, .keyword("Type"), .keyword("Protocol")])
+        case .memberTypes:
+          offered.formUnion([.reference, .keyword("Type"), .keyword("Protocol")])
+        case .keyPathMembers:
+          offered.insert(.reference)
+        case .operators:
+          offered.insert(.postfix("binaryOperator"))
+        case .callPattern:
+          // The tests list the arguments of a call with its '('.
+          offered.formUnion([.postfix("("), .argument])
+        case .subscriptPattern:
+          offered.insert(.postfix("["))
+        case .callArguments:
+          offered.insert(.argument)
+        case .overrides:
+          offered.insert(.override)
+        case .words(let words):
+          for word in words {
+            offered.insert(.keyword(word))
           }
         }
       }
@@ -231,17 +221,12 @@ func runTestExpectations(files: [String]) throws {
         if family == .reference, offered.contains(.override), !offered.contains(.reference) {
           family = .override
         }
-        let key: String
-        if case .keyword = family {
-          key = "\(family)"
-        } else {
-          key = "\(family)"
-        }
+        let key = "\(family)"
         expectedCount[key, default: 0] += 1
         if !offered.contains(family) {
           var mismatch = missed[key, default: Mismatch()]
           mismatch.count += 1
-          if mismatch.examples.count < 3 {
+          if mismatch.examples.count < (ProcessInfo.processInfo.environment["CORPUS_ALL"] != nil ? 1000 : 3) {
             mismatch.examples.append("\(file):\(marker.name)")
           }
           missed[key] = mismatch

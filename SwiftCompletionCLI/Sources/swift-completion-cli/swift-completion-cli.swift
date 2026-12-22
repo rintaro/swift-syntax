@@ -67,30 +67,12 @@ struct Expectations: ParsableCommand {
       print("  \(expectation.kind.rawValue): \(expectation.source)")
       print("    \(expectation.starters.map(\.description).sorted().joined(separator: " "))")
     }
-    var keywords = Set<String>()
-    var tokens = Set<String>()
-    var roles: [String: Set<String>] = [:]
-    for expectation in expectations {
-      for starter in expectation.starters {
-        switch starter {
-        case .keyword:
-          if !starter.description.hasPrefix("_") {
-            keywords.insert(starter.description)
-          }
-        case .token:
-          tokens.insert("\(starter) (\(expectation.kind.rawValue))")
-        case .identifier:
-          let role = walker.role(of: starter, in: expectation).map { "\($0)" } ?? "no role"
-          roles[role, default: []].insert("\(starter) (\(expectation.kind.rawValue))")
-        }
-      }
-    }
+    let plan = walker.plan(for: expectations)
     print("")
-    print("Contributions:")
-    print("  keywords: \(keywords.sorted().joined(separator: " "))")
-    print("  tokens: \(tokens.sorted().joined(separator: ", "))")
-    for (role, starters) in roles.sorted(by: { $0.key < $1.key }) {
-      print("  \(role): \(starters.sorted().joined(separator: ", "))")
+    print("Plan:")
+    print("  keywords: \(plan.keywords.map(\.description).sorted().joined(separator: " "))")
+    for contribution in plan.contributions {
+      print("  \(contribution)")
     }
   }
 }

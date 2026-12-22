@@ -1,0 +1,140 @@
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+@_spi(RawSyntax) import SwiftCompletion
+import SwiftParser
+import SwiftSyntax
+import XCTest
+import _SwiftSyntaxTestSupport
+
+/// The plan at the position marked `1️⃣`, and the source without the marker.
+private func plan(_ markedSource: String) throws -> CompletionPlan {
+  let (markers, source) = extractMarkers(markedSource)
+  let tree = Parser.parse(source: source)
+  let boundary = try XCTUnwrap(Boundary(tree: tree, offset: AbsolutePosition(utf8Offset: markers["1️⃣"]!)))
+  return ExpectationWalker().plan(at: boundary)
+}
+
+/// The source text of a node, without trivia.
+private func text(_ node: Syntax) -> String {
+  node.trimmedDescription
+}
+
+final class ContributionTests: XCTestCase {
+  /// After an expression and a newline: the members and the operators of the
+  /// expression, wrapping it; the labels of its additional trailing closures;
+  /// and the statements after it, which look up values.
+  func testAfterACallOnTheNextLine() throws {
+    let plan = try plan(
+      """
+      func f() {
+        foo.bar() { 1 }
+        1️⃣
+      }
+      """
+    )
+    let members = plan.contributions.compactMap { contribution -> String? in
+      guard case .members(let base) = contribution.kind, case .wrap = contribution.anchor else { return nil }
+      return text(base)
+    }
+    XCTAssertEqual(members, ["foo.bar() { 1 }"])
+    XCTAssertTrue(
+      plan.contributions.contains {
+        if case .operators(let base) = $0.kind { return text(base) == "foo.bar() { 1 }" }
+        return false
+      }
+    )
+    XCTAssertTrue(
+      plan.contributions.contains {
+        if case .callArguments(let call) = $0.kind { return text(call) == "foo.bar() { 1 }" }
+        return false
+      }
+    )
+    XCTAssertTrue(plan.contributions.contains { $0.kind == .lookup(.valueReference) })
+    XCTAssertTrue(plan.keywords.contains(.keyword(.func)))
+  }
+
+  /// A member name: the members of the base.
+  func testMemberName() throws {
+    let plan = try plan("x.y.1️⃣")
+    let bases = plan.contributions.compactMap { contribution -> String? in
+      if case .members(let base) = contribution.kind { return text(base) }
+      return nil
+    }
+    XCTAssertEqual(bases, ["x.y"])
+    XCTAssertFalse(plan.contributions.contains { $0.kind == .lookup(.valueReference) })
+  }
+
+  /// A member name without a base: the members of the contextual type.
+  func testImplicitMember() throws {
+    let plan = try plan("let x: E = .1️⃣")
+    XCTAssertTrue(plan.contributions.contains { $0.kind == .implicitMembers })
+  }
+
+  /// The start of a member: overrides in the type.
+  func testMemberStart() throws {
+    let plan = try plan(
+      """
+      class C: B {
+        1️⃣
+      }
+      """
+    )
+    let decls = plan.contributions.compactMap { contribution -> String? in
+      if case .overrides(let decl) = contribution.kind { return text(decl).components(separatedBy: " ").first }
+      return nil
+    }
+    XCTAssertEqual(decls, ["class"])
+    XCTAssertTrue(plan.keywords.contains(.keyword(.func)))
+  }
+
+  /// No overrides in a function body.
+  func testNoOverridesInAFunctionBody() throws {
+    let plan = try plan(
+      """
+      class C {
+        func f() {
+          1️⃣
+        }
+      }
+      """
+    )
+    XCTAssertFalse(
+      plan.contributions.contains {
+        if case .overrides = $0.kind { return true }
+        return false
+      }
+    )
+  }
+
+  /// The arguments of a call, attribute and interpolation.
+  func testArguments() throws {
+    for source in ["foo(1️⃣)", "@Wrapper(1️⃣) var x: Int", "\"\\(1️⃣)\""] {
+      let plan = try plan(source)
+      XCTAssertTrue(
+        plan.contributions.contains {
+          if case .callArguments = $0.kind { return true }
+          return false
+        },
+        source
+      )
+    }
+  }
+
+  /// References by role: attribute names and modules.
+  func testReferences() throws {
+    XCTAssertTrue(
+      try plan("struct S {\n  @1️⃣\n  func f() {}\n}").contributions.contains { $0.kind == .lookup(.attributeName) }
+    )
+    XCTAssertTrue(try plan("import 1️⃣").contributions.contains { $0.kind == .lookup(.moduleReference) })
+  }
+}
