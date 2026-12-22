@@ -129,6 +129,25 @@ final class ContributionTests: XCTestCase {
     XCTAssertEqual(members, ["call"])
   }
 
+  /// After the colon of a compound name, which the parser reads as one only
+  /// with nothing written after the colon, e.g. 'f(foo:)': the argument of
+  /// the call that writing there makes.
+  func testArgumentAfterCompoundNameColon() throws {
+    for source in ["f(foo:1️⃣)", "f(foo: 1️⃣)"] {
+      let plan = try plan(source)
+      XCTAssertTrue(plan.contributions.contains { $0.kind == .lookup(.valueReference) }, source)
+      XCTAssertTrue(plan.contributions.contains { $0.kind == .implicitMembers }, source)
+    }
+  }
+
+  /// No reading of the parser's recovery, e.g. 'async x' as a misspelled
+  /// 'await x' in a closure signature.
+  func testNoRecoveryReading() throws {
+    XCTAssertFalse(
+      try plan("_ = { arg async 1️⃣ in }").contributions.contains { $0.kind == .lookup(.valueReference) }
+    )
+  }
+
   /// The contributions of one expectation are in the order of their kinds,
   /// and lookups in the order of their roles.
   func testContributionOrder() throws {

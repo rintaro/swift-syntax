@@ -168,14 +168,15 @@ func analyze(text: String, cursor: Int) -> Analysis {
   analysis.keywords = starterRows(plan.keywords)
   analysis.tokens = starterRows(plan.tokens)
   analysis.contributions = plan.contributions.map { contribution in
-    var detail = describe(contribution.anchor)
+    let isInVariant = contribution.anchor.node.root.id != Syntax(tree).id
+    var detail = describe(contribution.anchor) + (isInVariant ? " in the variant" : "")
     if let replaced = contribution.replacedRange {
       detail += ", replaces '\(text.utf8Slice(replaced))'"
     }
     return InspectorRow(
       title: describe(contribution.kind),
       detail: detail,
-      anchor: offsets.range(of: contribution.anchor.node),
+      anchor: isInVariant ? NSRange(location: cursor, length: 0) : offsets.range(of: contribution.anchor.node),
       replaced: offsets.range(contribution.replacedRange)
     )
   }
@@ -189,7 +190,8 @@ func analyze(text: String, cursor: Int) -> Analysis {
     return InspectorRow(
       title: title,
       detail: expectation.starters.map(\.description).sorted().joined(separator: " "),
-      anchor: offsets.range(of: expectation.anchor.node),
+      anchor: expectation.anchor.node.root.id != Syntax(tree).id
+        ? NSRange(location: cursor, length: 0) : offsets.range(of: expectation.anchor.node),
       replaced: offsets.range(expectation.replacedRange)
     )
   }

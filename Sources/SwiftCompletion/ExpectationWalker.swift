@@ -14,6 +14,7 @@
 // can be inserted into an open slot, and what can extend a node that ends
 // right before the position.
 
+import SwiftParser
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
 public struct Expectation {
@@ -203,7 +204,56 @@ public final class ExpectationWalker {
       let replaced = pound.positionAfterSkippingLeadingTrivia..<boundary.position
       result += walk(start).compactMap { $0.continuingPound(replacing: replaced) }
     }
+    result += variantExpectations(boundary, besides: result)
     return result
+  }
+
+  /// The number of missing tokens, tokens in unexpected nodes, and tokens
+  /// with a diagnostic in a tree, other than the variant's placeholder, whose
+  /// diagnostic is about being a placeholder.
+  private func errorCount(_ tree: SourceFileSyntax) -> Int {
+    tree.tokens(viewMode: .all).count { token in
+      guard token.text != Self.variantPlaceholder else {
+        return false
+      }
+      return token.presence == .missing || token.parent?.kind == .unexpectedNodes || token.tokenDiagnostic != nil
+    }
+  }
+
+  /// The placeholder written at the position for the variant tree.
+  private static let variantPlaceholder = "<#x#>"
+
+  /// The expectations of a reading that the parser chose against because of
+  /// the tokens after the position, e.g. the argument of a call at
+  /// 'f(foo:|)', which the parser reads as the compound name 'f(foo:)'. The
+  /// parser reads the source with a placeholder written at the position as
+  /// if something were written there; the slot the placeholder fills is that
+  /// reading. Only the starters that `expectations` doesn't have are kept, so
+  /// a variant read like the original adds nothing. Not where the parser
+  /// added a missing node at the position: it already reads the source as if
+  /// something were written there. Nor where the variant has more errors than
+  /// the original, a reading of the parser's recovery, e.g. 'async x' as a
+  /// misspelled 'await x'. The anchors are in the variant tree.
+  private func variantExpectations(_ boundary: Boundary, besides expectations: [Expectation]) -> [Expectation] {
+    guard let tree = boundary.next.root.as(SourceFileSyntax.self),
+      !expectations.contains(where: { $0.kind == .missing })
+    else {
+      return []
+    }
+    var bytes = Array(tree.syntaxTextBytes)
+    bytes.insert(contentsOf: Array(Self.variantPlaceholder.utf8), at: boundary.position.utf8Offset)
+    let variant = Parser.parse(source: String(decoding: bytes, as: UTF8.self))
+    guard let variantBoundary = Boundary(tree: variant, offset: boundary.position),
+      variantBoundary.next.text == Self.variantPlaceholder, errorCount(variant) <= errorCount(tree)
+    else {
+      return []
+    }
+    isAfterBlankLine = variantBoundary.hasBlankLineBefore
+    let offered = Set(expectations.flatMap(\.starters))
+    return applyLineStart(nextSlotExpectations(variantBoundary), boundary: variantBoundary).compactMap { expectation in
+      let added = expectation.filtering { !offered.contains($0) }
+      return added.starters.isEmpty ? nil : added
+    }
   }
 
   /// Whether the missing tokens right after the position are closing

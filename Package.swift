@@ -155,7 +155,7 @@ let package = Package(
 
     .target(
       name: "SwiftCompletion",
-      dependencies: ["SwiftSyntax"]
+      dependencies: ["SwiftParser", "SwiftSyntax"]
     ),
 
     .testTarget(
