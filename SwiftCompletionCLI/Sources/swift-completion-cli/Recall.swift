@@ -74,11 +74,14 @@ private func isTaken(_ token: TokenSyntax, as starter: CompletionStarter) -> Boo
 
 /// Whether `text` written at `offset` parses with its first token present, taken
 /// as `starter` and not in unexpected nodes, without more errors than
-/// `baseline`.
+/// `baseline`. The text is an insertion into the tree of `source`, which the
+/// parser reparses incrementally, reusing the nodes the insertion doesn't
+/// affect.
 private func isAccepted(
   _ text: String,
   as starter: CompletionStarter,
   source: [UInt8],
+  parsed: IncrementalParseResult,
   offset: Int,
   baseline: Int
 ) -> Bool {
@@ -92,7 +95,16 @@ private func isAccepted(
   }
   var bytes = source
   bytes.insert(contentsOf: Array(text.utf8), at: offset)
-  let tree = Parser.parse(source: String(decoding: bytes, as: UTF8.self))
+  let insertion = AbsolutePosition(utf8Offset: offset)
+  let edit = SourceEdit(range: insertion..<insertion, replacement: text)
+  let transition = IncrementalParseTransition(
+    previousIncrementalParseResult: parsed,
+    edits: try! ConcurrentEdits(concurrent: [edit])
+  )
+  let tree = Parser.parseIncrementally(
+    source: String(decoding: bytes, as: UTF8.self),
+    parseTransition: transition
+  ).tree
   let position = AbsolutePosition(utf8Offset: offset + (text.hasPrefix(" ") ? 1 : 0))
   guard let token = tree.token(at: position), token.positionAfterSkippingLeadingTrivia == position,
     token.presence == .present, isTaken(token, as: starter),
@@ -132,15 +144,27 @@ private struct MissGroup {
   var examples: [String] = []
 }
 
+/// A position to measure: the top-level statement around a marker, parsed.
+private struct RecallPosition {
+  var label: String
+  var source: [UInt8]
+  var parsed: IncrementalParseResult
+  var boundary: Boundary
+  var offset: Int
+}
+
+/// What the probes found at a position: the number of starters the walk
+/// offers, and the valid starters with whether the walk offers them.
+private struct RecallResult {
+  var offered = 0
+  var valid: [(name: String, isOffered: Bool)] = []
+  var container = "-"
+}
+
 func runRecall(files: [String]) throws {
-  let walker = ExpectationWalker()
   let candidates = WitnessGenerator().recallCandidates()
 
-  var positions = 0
-  var valid = 0
-  var offeredValid = 0
-  var offered = 0
-  var groups: [String: MissGroup] = [:]
+  var positions: [RecallPosition] = []
   for path in files {
     let (source, markers) = removeMarkers(try String(contentsOfFile: path, encoding: .utf8))
     let tree = Parser.parse(source: source)
@@ -154,47 +178,81 @@ func runRecall(files: [String]) throws {
         snippet = item.description
         offset = marker.offset - item.position.utf8Offset
       }
-      let snippetTree = Parser.parse(source: snippet)
-      if isInComment(snippetTree, offset: offset) {
+      let parsed = Parser.parseIncrementally(source: snippet, parseTransition: nil)
+      if isInComment(parsed.tree, offset: offset) {
         continue
       }
-      let bytes = Array(snippet.utf8)
-      guard let boundary = Boundary(tree: snippetTree, offset: AbsolutePosition(utf8Offset: offset))
-      else {
+      guard let boundary = Boundary(tree: parsed.tree, offset: AbsolutePosition(utf8Offset: offset)) else {
         continue
       }
-      positions += 1
+      positions.append(
+        RecallPosition(
+          label: "\(file):\(marker.name)",
+          source: Array(snippet.utf8),
+          parsed: parsed,
+          boundary: boundary,
+          offset: offset
+        )
+      )
+    }
+  }
+
+  // Every candidate at every position is a reparse; the positions are
+  // independent, so probe them concurrently.
+  var results = [RecallResult](repeating: RecallResult(), count: positions.count)
+  results.withUnsafeMutableBufferPointer { results in
+    DispatchQueue.concurrentPerform(iterations: positions.count) { index in
+      let position = positions[index]
+      // A walker keeps the state of its walk, so one per position.
+      let walker = ExpectationWalker()
+      let boundary = position.boundary
       let offeredNames = Set(walker.expectations(at: boundary).flatMap { $0.starters.map(probeName) })
-      offered += offeredNames.count
-      let baseline = errorCount(snippetTree)
-      let container = (boundary.previous ?? boundary.next).parent.map { "\($0.kind)" } ?? "-"
-      for (name, starter, sentences) in candidates {
-        guard
-          sentences.contains(where: {
-            isAccepted($0, as: starter, source: bytes, offset: offset, baseline: baseline)
-          })
-        else {
-          continue
-        }
-        valid += 1
-        if offeredNames.contains(name) {
-          offeredValid += 1
-          continue
-        }
-        let key = "\(name) after \(container)"
-        var group = groups[key, default: MissGroup()]
-        group.count += 1
-        if group.examples.count < 3 {
-          group.examples.append("\(file):\(marker.name)")
-        }
-        groups[key] = group
+      let baseline = errorCount(position.parsed.tree)
+      var result = RecallResult()
+      result.offered = offeredNames.count
+      result.container = (boundary.previous ?? boundary.next).parent.map { "\($0.kind)" } ?? "-"
+      for (name, starter, sentences) in candidates
+      where sentences.contains(where: {
+        isAccepted(
+          $0,
+          as: starter,
+          source: position.source,
+          parsed: position.parsed,
+          offset: position.offset,
+          baseline: baseline
+        )
+      }) {
+        result.valid.append((name, offeredNames.contains(name)))
       }
+      results[index] = result
+    }
+  }
+
+  var valid = 0
+  var offeredValid = 0
+  var offered = 0
+  var groups: [String: MissGroup] = [:]
+  for (position, result) in zip(positions, results) {
+    offered += result.offered
+    for (name, isOffered) in result.valid {
+      valid += 1
+      if isOffered {
+        offeredValid += 1
+        continue
+      }
+      let key = "\(name) after \(result.container)"
+      var group = groups[key, default: MissGroup()]
+      group.count += 1
+      if group.examples.count < 3 {
+        group.examples.append(position.label)
+      }
+      groups[key] = group
     }
   }
   func percent(_ part: Int, _ whole: Int) -> String {
     whole == 0 ? "-" : String(format: "%.1f%%", Double(part) * 100 / Double(whole))
   }
-  print("positions: \(positions)")
+  print("positions: \(positions.count)")
   print("valid starters: \(valid), offered: \(offeredValid) (recall \(percent(offeredValid, valid)))")
   print("offered starters: \(offered)")
   print("")

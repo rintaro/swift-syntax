@@ -101,7 +101,7 @@ struct Corpus: ParsableCommand {
   var files: [String]
 
   func run() throws {
-    try runCorpus(files: files)
+    try runCorpus(files: files.sorted())
   }
 }
 
@@ -114,7 +114,7 @@ struct Recall: ParsableCommand {
   var files: [String]
 
   func run() throws {
-    try runRecall(files: files)
+    try runRecall(files: files.sorted())
   }
 }
 
@@ -127,6 +127,6 @@ struct CheckTests: ParsableCommand {
   var files: [String]
 
   func run() throws {
-    try runTestExpectations(files: files)
+    try runTestExpectations(files: files.sorted())
   }
 }

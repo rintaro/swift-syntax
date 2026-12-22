@@ -237,9 +237,10 @@ func runCorpus(files: [String]) throws {
   )
   print("")
   print("Failure groups (recovery / clean):")
-  for (key, group) in groups.sorted(by: { ($0.value.recovery + $0.value.clean) > ($1.value.recovery + $1.value.clean) })
-    .prefix(ProcessInfo.processInfo.environment["CORPUS_ALL"] != nil ? Int.max : 80)
-  {
+  for (key, group) in groups.sorted(by: {
+    ($0.value.recovery + $0.value.clean, $1.key) > ($1.value.recovery + $1.value.clean, $0.key)
+  })
+  .prefix(ProcessInfo.processInfo.environment["CORPUS_ALL"] != nil ? Int.max : 80) {
     print("  \(group.recovery) / \(group.clean)  \(key)  e.g. \(group.examples.joined(separator: ", "))")
   }
 }
