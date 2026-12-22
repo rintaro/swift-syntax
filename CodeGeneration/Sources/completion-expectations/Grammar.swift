@@ -88,6 +88,7 @@ final class Grammar {
   private var starterRules: [SlotName: [StarterRule]] = [:]
   /// The slots that hold a node with restricted starters of their own.
   private var holdersWithRestrictions: Set<SlotName> = []
+  private var roleRules: [SlotName: [(heldBy: SlotName?, role: IdentifierRole, condition: Condition?)]] = [:]
   private var wrapperRules: [SyntaxNodeKind: (only: Set<SyntaxNodeKind>, unless: Condition?)] = [:]
   private(set) var choiceRules: [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
   private var additionalStarters: [SlotName: [Starter: [[String]]]] = [:]
@@ -152,6 +153,8 @@ final class Grammar {
         choiceRules.append((slot, enclosing, choices))
       case .wraps(let wrapper, let only, let condition):
         wrapperRules[wrapper] = (only, condition)
+      case .identifierRole(let slot, let role, let heldBy, let condition):
+        roleRules[slot, default: []].append((heldBy, role, condition))
       case .additionalStarters(let slot, let starters):
         additionalStarters[slot, default: [:]].merge(starters) { $1 }
         witnessVariantCount = max(witnessVariantCount, starters.values.map(\.count).max() ?? 1)
@@ -210,6 +213,31 @@ final class Grammar {
         problems.append("\(kind.syntaxType) isn't a collection")
       }
     }
+    // Every identifier slot has a role for any holder, including the choices
+    // of a slot with node choices.
+    for (kind, node) in nodes {
+      let children = node.layoutNode?.nonUnexpectedChildren ?? []
+      let choices = children.flatMap { child -> [Child] in
+        if case .nodeChoices(let choices, _) = child.kind {
+          return choices
+        }
+        return []
+      }
+      for child in children + choices where child.experimentalFeature == nil {
+        guard case .token(let choices, _, _) = child.kind,
+          choices.contains(where: { if case .token(.identifier) = $0 { return true } else { return false } })
+        else {
+          continue
+        }
+        let slot = SlotName(kind, child.identifier.text)
+        let hasRole = annotations.contains {
+          if case .identifierRole(slot, _, nil, nil) = $0 { return true } else { return false }
+        }
+        if !hasRole {
+          problems.append("\(slot) has no identifier role")
+        }
+      }
+    }
     var classes: [SyntaxNodeKind: KindClass] = [:]
     for annotation in annotations {
       switch annotation {
@@ -236,6 +264,14 @@ final class Grammar {
         }
         for starter in restricted.subtracting(all) {
           problems.append("\(slot) has no starter \(starter)")
+        }
+      case .identifierRole(let slot, _, let heldBy, _):
+        heldBy.map(checkSlot)
+        guard let child = child(of: slot), case .token(let choices, _, _) = child.kind,
+          choices.contains(where: { if case .token(.identifier) = $0 { return true } else { return false } })
+        else {
+          problems.append("\(slot) isn't an identifier slot")
+          continue
         }
       case .wraps(let wrapper, let only, _):
         for kind in [wrapper] + Array(only) where nodes[kind] == nil {
@@ -340,6 +376,19 @@ final class Grammar {
       return starters
     }
     return starters.intersection(position == .first ? restriction.first : restriction.later)
+  }
+
+  /// The role of an identifier starter at a site: the role for the slot
+  /// holding the node if it has its own, and otherwise the one for any slot.
+  func role(of starter: Starter, at site: Site?) -> IdentifierRole? {
+    guard case .identifier(let owner, let child) = starter, let rules = roleRules[SlotName(owner, child)] else {
+      return nil
+    }
+    let specific = rules.filter { $0.heldBy != nil && $0.heldBy == site?.heldBy }
+    let applicable = specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific
+    // A rule with a condition that holds takes precedence.
+    return applicable.first { rule in rule.condition.map { site?.conditions.contains($0) ?? false } ?? false }?.role
+      ?? applicable.first { $0.condition == nil }?.role
   }
 
   /// Whether nodes held by the slot have restrictions of their own.

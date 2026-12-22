@@ -39,6 +39,10 @@ struct Expectation {
   let nodeStart: AbsolutePosition
   /// What a starter begins, for completing it into a witness.
   let witnessSource: WitnessSource
+  /// Where the node with the slots is, for the slots of an existing node, e.g.
+  /// the missing name of the member access in 'foo.'. It decides the role of
+  /// identifier starters.
+  var site: Site? = nil
 }
 
 extension Expectation {
@@ -49,7 +53,8 @@ extension Expectation {
       starters: starters.filter(isIncluded),
       nodeKind: nodeKind,
       nodeStart: nodeStart,
-      witnessSource: witnessSource
+      witnessSource: witnessSource,
+      site: site
     )
   }
 }
@@ -196,6 +201,71 @@ final class ExpectationWalker {
       + atNext.filter { next in
         !expectations.contains { $0.nodeKind == next.nodeKind && $0.nodeStart == next.nodeStart }
       }
+  }
+
+  // MARK: Identifier roles
+
+  /// The role of an identifier starter of an expectation. The identifier's
+  /// node is the node with the expectation's slots, or a node one of those
+  /// slots holds, e.g. the name reference in the member name slot of a member
+  /// access.
+  func role(of starter: Starter, in expectation: Expectation) -> IdentifierRole? {
+    guard case .identifier(let owner, _) = starter else {
+      return nil
+    }
+    guard let site = expectation.site, case .children(let children, let slotsOwner) = expectation.witnessSource else {
+      return grammar.role(of: starter, at: nil)
+    }
+    if owner == slotsOwner {
+      return grammar.role(of: starter, at: site)
+    }
+    func holds(_ child: Child) -> Bool {
+      switch child.kind {
+      // A node of the identifier's kind, or of its base kind, e.g. the type of
+      // an attribute name.
+      case .node(let kind): return kind == owner || kind == grammar.nodes[owner]?.base
+      case .nodeChoices(let choices, _): return choices.contains(where: holds)
+      default: return false
+      }
+    }
+    if let holder = children.first(where: holds) {
+      let holderSite = Site(heldBy: SlotName(slotsOwner, holder.identifier.text), conditions: site.conditions)
+      return grammar.role(of: starter, at: holderSite)
+    }
+    // A node further down, e.g. the name reference of the property component
+    // that the component slot of a key path component holds.
+    if let holder = holderSlot(of: owner, in: children, owner: slotsOwner, depth: 3) {
+      return grammar.role(of: starter, at: Site(heldBy: holder, conditions: []))
+    }
+    return grammar.role(of: starter, at: nil)
+  }
+
+  /// The slot holding a node of `kind` in the nodes that `children` hold, at
+  /// most `depth` levels down.
+  private func holderSlot(of kind: SyntaxNodeKind, in children: [Child], owner: SyntaxNodeKind, depth: Int) -> SlotName? {
+    guard depth > 0 else {
+      return nil
+    }
+    func kinds(of child: Child) -> [SyntaxNodeKind] {
+      switch child.kind {
+      case .node(let kind): return [kind]
+      case .nodeChoices(let choices, _): return choices.flatMap(kinds)
+      default: return []
+      }
+    }
+    for child in children {
+      for childKind in kinds(of: child) {
+        if childKind == kind {
+          return SlotName(owner, child.identifier.text)
+        }
+        if let layout = grammar.nodes[childKind]?.layoutNode,
+          let found = holderSlot(of: kind, in: layout.nonUnexpectedChildren, owner: childKind, depth: depth - 1)
+        {
+          return found
+        }
+      }
+    }
+    return nil
   }
 
   // MARK: Context
@@ -352,7 +422,8 @@ final class ExpectationWalker {
         starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent)),
         nodeKind: kind,
         nodeStart: parent.position,
-        witnessSource: .children([slot.child], owner: kind)
+        witnessSource: .children([slot.child], owner: kind),
+        site: site(of: parent)
       )
     ]
   }
@@ -416,7 +487,8 @@ final class ExpectationWalker {
             starters: starters(of: [slots[index].child], in: owner, kind: kind),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
-            witnessSource: .children([slots[index].child], owner: kind)
+            witnessSource: .children([slots[index].child], owner: kind),
+            site: site(of: owner)
           )
         )
       }
@@ -433,7 +505,8 @@ final class ExpectationWalker {
             starters: starters(of: children, in: owner, kind: kind),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
-            witnessSource: .children(children, owner: kind)
+            witnessSource: .children(children, owner: kind),
+            site: site(of: owner)
           )
         )
       }
@@ -494,7 +567,8 @@ final class ExpectationWalker {
               nodeKind: self.kind(of: owner) ?? kind,
               nodeStart: start(of: owner, at: boundary),
               witnessSource: slot.flatMap { slot in ownerKind.map { .children([slot.child], owner: $0) } }
-                ?? .kind(base)
+                ?? .kind(base),
+              site: slot == nil ? nil : site(of: owner)
             )
           )
         } else if let slots = slots(of: parent), let index = slots.firstIndex(where: { $0.raw?.id == current.raw.id }) {
@@ -512,7 +586,8 @@ final class ExpectationWalker {
               starters: starters,
               nodeKind: kind,
               nodeStart: start(of: parent, at: boundary),
-              witnessSource: .children(children, owner: kind)
+              witnessSource: .children(children, owner: kind),
+              site: site(of: parent)
             )
           )
           if empty.count == slots[..<index].filter({ !$0.child.isUnexpectedNodes }).count {
@@ -555,7 +630,8 @@ final class ExpectationWalker {
             starters: starters,
             nodeKind: kind,
             nodeStart: node.position,
-            witnessSource: .children(trailing.map(\.child), owner: kind)
+            witnessSource: .children(trailing.map(\.child), owner: kind),
+            site: site(of: node)
           )
         )
       }
@@ -674,7 +750,8 @@ final class ExpectationWalker {
         starters: starters,
         nodeKind: kind,
         nodeStart: container.position,
-        witnessSource: .children(children, owner: kind)
+        witnessSource: .children(children, owner: kind),
+        site: site(of: container)
       )
     ]
   }

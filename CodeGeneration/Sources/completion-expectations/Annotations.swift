@@ -122,6 +122,10 @@ enum Annotation {
     when: Condition? = nil,
     in: Context? = nil
   )
+  /// The role of an identifier slot where its node is held by the slot
+  /// `heldBy`, or by any slot without a role of its own if `nil`, and where
+  /// the condition holds on the node holding it, if given.
+  case identifierRole(SlotName, IdentifierRole, heldBy: SlotName?, when: Condition? = nil)
   /// The wrapper only wraps nodes of the kinds, and not where the condition
   /// holds on the wrapped node, if given.
   case wraps(SyntaxNodeKind, only: Set<SyntaxNodeKind>, unless: Condition? = nil)
@@ -150,7 +154,7 @@ enum Annotation {
 /// All annotations.
 let allAnnotations: [Annotation] =
   generalAnnotations + conditionalCompilationAnnotations + patternAnnotations + nameReferenceAnnotations
-  + declarationAnnotations + statementAnnotations + expressionAnnotations
+  + declarationAnnotations + statementAnnotations + expressionAnnotations + identifierRoleAnnotations
 
 /// Annotations that aren't about a specific construct.
 private let generalAnnotations: [Annotation] = [

@@ -19,14 +19,6 @@ import Foundation
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
 
-/// The role of an identifier slot, which decides its contribution.
-let identifierRoles: [String: String] = [
-  "DeclReferenceExprSyntax.baseName": "value reference",
-  "IdentifierTypeSyntax.name": "type reference",
-  "MemberTypeSyntax.name": "member type reference",
-  "MultipleTrailingClosureElementSyntax.label": "trailing closure label",
-  "LabeledExprSyntax.label": "argument label",
-]
 
 func run() throws {
   let arguments = CommandLine.arguments
@@ -99,7 +91,8 @@ func run() throws {
     return
   }
   let grammar = Grammar()
-  let expectations = ExpectationWalker(grammar: grammar).expectations(at: boundary)
+  let walker = ExpectationWalker(grammar: grammar)
+  let expectations = walker.expectations(at: boundary)
   if isOracle {
     runOracle(expectations: expectations, grammar: grammar, source: source, offset: offset)
     return
@@ -132,8 +125,8 @@ func run() throws {
         tokens.insert("\(name) (\(expectation.kind.rawValue))")
       case .identifier(let owner, let child):
         let slot = "\(owner.syntaxType).\(child)"
-        if let role = identifierRoles[slot] {
-          roles[role, default: []].insert("\(slot) (\(expectation.kind.rawValue))")
+        if let role = walker.role(of: starter, in: expectation) {
+          roles["\(role)", default: []].insert("\(slot) (\(expectation.kind.rawValue))")
         } else {
           unassigned.insert(slot)
         }
