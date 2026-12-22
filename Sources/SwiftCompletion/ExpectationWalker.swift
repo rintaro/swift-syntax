@@ -818,6 +818,29 @@ public final class ExpectationWalker {
       )
     }
 
+    // An operator in a sequence expression followed by its operand, e.g. '='
+    // in 'a = |b': text written at the position is the start of the operand,
+    // a type after 'as' and 'is', and an expression after other operators.
+    // Without the operand, the parser adds a missing one, which the walk
+    // handles first.
+    if grammar.rules.sequenceContinuationKinds.contains(kind), let parent = node.parent, parent.kind == .exprList,
+      let operand = parent.children(viewMode: .sourceAccurate).first(where: { $0.position >= node.endPosition })
+    {
+      let operandKind: GrammarNodeKind =
+        kind == .unresolvedAsExpr || kind == .unresolvedIsExpr ? .kind(.typeExpr) : .base(.expr)
+      result.append(
+        Expectation(
+          kind: .insert,
+          source: "\(grammar.name(of: kind)) operand at the next token",
+          starters: grammar.first(of: operandKind, in: context),
+          nodeKind: .exprList,
+          nodeStart: parent.position,
+          anchor: .insertBefore(operand),
+          witnessSource: .kind(operandKind)
+        )
+      )
+    }
+
     // The next element of a collection. Statements and members are separated
     // by a newline or ';'.
     if let parent = node.parent, let parentKind = self.kind(of: parent), enclosingSequence == nil,

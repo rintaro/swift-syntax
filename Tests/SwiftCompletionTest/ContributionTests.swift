@@ -91,6 +91,18 @@ final class ContributionTests: XCTestCase {
     }
   }
 
+  /// Before the operand of an operator in a sequence: values after '=' and
+  /// '+', types after 'as' and 'is'.
+  func testOperandAfterOperator() throws {
+    for (source, role) in [
+      ("a = 1️⃣b", IdentifierRole.valueReference), ("a + b * 1️⃣c", .valueReference), ("a as 1️⃣B", .typeReference),
+    ] {
+      let plan = try plan(source)
+      XCTAssertTrue(plan.contributions.contains { $0.kind == .lookup(role) }, source)
+    }
+    XCTAssertFalse(try plan("a as 1️⃣B").contributions.contains { $0.kind == .lookup(.valueReference) })
+  }
+
   /// The start of a member: overrides in the type.
   func testMemberStart() throws {
     let plan = try plan(
