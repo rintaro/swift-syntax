@@ -15,6 +15,7 @@
 // right before the position.
 
 @_spi(RawSyntax) import SwiftSyntax
+import CompletionRules
 import SyntaxSupport
 
 struct Expectation {
@@ -278,7 +279,7 @@ final class ExpectationWalker {
     if let parent = node.parent, let parentKind = kind(of: parent), grammar.nodes[parentKind]?.collectionNode != nil {
       held = parent
     }
-    let conditions = grammar.conditions(on: node)
+    let conditions = conditionsHolding(on: node)
     guard let holder = held.parent else {
       return Site(
         heldBy: nil,
@@ -291,7 +292,7 @@ final class ExpectationWalker {
     let heldBy = slot.flatMap { slot in kind(of: holder).map { SlotName($0, slot.child.identifier.text) } }
     return Site(
       heldBy: heldBy,
-      conditions: conditions.union(grammar.conditions(on: holder)),
+      conditions: conditions.union(conditionsHolding(on: holder)),
       selectedChoices: selectedChoices(of: node),
       isAfterBlankLine: isAfterBlankLine
     )
@@ -357,7 +358,10 @@ final class ExpectationWalker {
         return .general
       }
       if let slot = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id }),
-        let context = grammar.context(startedBy: SlotName(kind, slot.child.identifier.text), holder: parent)
+        let context = grammar.context(
+          startedBy: SlotName(kind, slot.child.identifier.text),
+          conditions: conditionsHolding(on: parent)
+        )
       {
         return context
       }
@@ -412,7 +416,9 @@ final class ExpectationWalker {
         )
       ]
     }
-    guard let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id }) else {
+    // Not a slot of unexpected nodes, which nothing is written into.
+    guard let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id }), !slot.child.isUnexpectedNodes
+    else {
       return []
     }
     return [
@@ -651,7 +657,7 @@ final class ExpectationWalker {
       kind != .sequenceExpr && !grammar.sequenceContinuationKinds.contains(kind) && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(
         of: kind,
         in: context,
-        conditions: grammar.conditions(on: node),
+        conditions: conditionsHolding(on: node),
         isAfterBlankLine: isAfterBlankLine
       ) : []
     // An operand of a sequence expression is continued by the sequence it's

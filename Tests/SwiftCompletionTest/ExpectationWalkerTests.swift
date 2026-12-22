@@ -1,0 +1,117 @@
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+import SwiftCompletion
+import SwiftParser
+import SwiftSyntax
+import XCTest
+import _SwiftSyntaxTestSupport
+
+/// The starters offered at the position marked `1️⃣` in `markedSource`, by
+/// their description, and the roles of the identifier starters.
+private func contributions(_ markedSource: String) -> (starters: Set<String>, roles: Set<String>) {
+  let (markers, source) = extractMarkers(markedSource)
+  let tree = Parser.parse(source: source)
+  let position = AbsolutePosition(utf8Offset: markers["1️⃣"]!)
+  guard let boundary = Boundary(tree: tree, offset: position, source: Array(source.utf8)) else {
+    XCTFail("no boundary")
+    return ([], [])
+  }
+  let walker = ExpectationWalker()
+  var starters = Set<String>()
+  var roles = Set<String>()
+  for expectation in walker.expectations(at: boundary) {
+    for starter in expectation.starters {
+      starters.insert(starter.description)
+      if let role = walker.role(of: starter, in: expectation) {
+        roles.insert(role.description)
+      }
+    }
+  }
+  return (starters, roles)
+}
+
+final class ExpectationWalkerTests: XCTestCase {
+  func testMemberAccessOffersMemberNames() {
+    let result = contributions("x.1️⃣")
+    XCTAssertTrue(result.roles.contains("member reference"))
+    XCTAssertFalse(result.starters.contains("binaryOperator"))
+    XCTAssertFalse(result.starters.contains("func"))
+  }
+
+  func testImplicitMemberAccessOffersContextualMembers() {
+    let result = contributions("let x: E = .1️⃣")
+    XCTAssertTrue(result.roles.contains("implicit member reference"))
+    XCTAssertFalse(result.starters.contains("integerLiteral"))
+  }
+
+  func testStatementStartOffersDeclarationsAndExpressions() {
+    let result = contributions(
+      """
+      func f() {
+        1️⃣
+      }
+      """
+    )
+    XCTAssertTrue(result.starters.isSuperset(of: ["func", "let", "if", "return", "#if"]))
+    XCTAssertTrue(result.roles.contains("value reference"))
+    XCTAssertFalse(result.starters.contains("case"))
+    XCTAssertFalse(result.starters.contains("#else"))
+  }
+
+  func testTrailingClosureLabelsFollowTheCallOnTheNextLine() {
+    let result = contributions(
+      """
+      func f() {
+        foo.bar() { 1 }
+        1️⃣
+      }
+      """
+    )
+    XCTAssertTrue(result.roles.contains("trailing closure label"))
+  }
+
+  func testNoTrailingClosureAfterABlankLine() {
+    let result = contributions(
+      """
+      func f() {
+        foo.bar() { 1 }
+
+        1️⃣
+      }
+      """
+    )
+    XCTAssertFalse(result.roles.contains("trailing closure label"))
+  }
+
+  func testPatternExpressionsOnlyInMatchingPatterns() {
+    XCTAssertTrue(contributions("switch v {\ncase .foo(1️⃣\n}").starters.contains("let"))
+    XCTAssertFalse(contributions("foo(1️⃣").starters.contains("let"))
+  }
+
+  func testAttributeName() {
+    let result = contributions(
+      """
+      struct S {
+        @1️⃣
+        func f() {}
+      }
+      """
+    )
+    XCTAssertTrue(result.roles.contains("attribute name"))
+    XCTAssertFalse(result.starters.contains("inout"))
+  }
+
+  func testArgumentLabels() {
+    XCTAssertTrue(contributions("foo(1️⃣)").roles.contains("argument label"))
+  }
+}

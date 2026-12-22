@@ -20,6 +20,7 @@
 import Foundation
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
+import CompletionRules
 import SyntaxSupport
 
 /// A starter without the slot of an identifier: the walk's identifier starters

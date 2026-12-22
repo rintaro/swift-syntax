@@ -31,7 +31,7 @@ import SyntaxSupport
 
 private let modifierName = SlotName(.declModifier, "name")
 
-let declarationAnnotations: [Annotation] = [
+public let declarationAnnotations: [Annotation] = [
   .restrictedStarters(
     modifierName,
     heldBy: nil,

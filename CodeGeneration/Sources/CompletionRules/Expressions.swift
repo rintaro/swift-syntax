@@ -33,7 +33,7 @@
 
 import SyntaxSupport
 
-let expressionAnnotations: [Annotation] = [
+public let expressionAnnotations: [Annotation] = [
   .restrictedStarters(SlotName(.throwsClause, "throwsSpecifier"), heldBy: nil, .excluding([.keyword("rethrows")])),
   .restrictedStarters(
     SlotName(.throwsClause, "throwsSpecifier"),

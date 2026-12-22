@@ -29,6 +29,7 @@
 import Foundation
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
+import CompletionRules
 import SyntaxSupport
 
 private enum Family: Hashable, CustomStringConvertible {

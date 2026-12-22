@@ -23,7 +23,7 @@
 
 import SyntaxSupport
 
-let statementAnnotations: [Annotation] = [
+public let statementAnnotations: [Annotation] = [
   .restrictedStarters(
     SlotName(.returnStmt, "expression"),
     heldBy: nil,

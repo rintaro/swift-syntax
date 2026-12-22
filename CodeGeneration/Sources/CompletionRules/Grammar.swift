@@ -18,7 +18,7 @@ import SwiftSyntax
 import SyntaxSupport
 
 /// Something that can start a node.
-enum Starter: Hashable, CustomStringConvertible {
+public enum Starter: Hashable, CustomStringConvertible {
   /// A keyword, e.g. `func`.
   case keyword(String)
   /// A non-identifier token, e.g. `(` or `binaryOperator`.
@@ -27,7 +27,7 @@ enum Starter: Hashable, CustomStringConvertible {
   /// contribution, e.g. `DeclReferenceExprSyntax.baseName`.
   case identifier(owner: SyntaxNodeKind, child: String)
 
-  var description: String {
+  public var description: String {
     switch self {
     case .keyword(let name): return name
     case .token(let name): return name
@@ -36,89 +36,126 @@ enum Starter: Hashable, CustomStringConvertible {
   }
 }
 
+/// A spelling of a single token for `starter`.
+public func tokenSpelling(of starter: Starter) -> String? {
+  switch starter {
+  case .keyword(let name):
+    return name
+  case .identifier:
+    return "x"
+  case .token(let name):
+    switch name {
+    case "binaryOperator": return "+"
+    case "prefixOperator": return "-"
+    case "postfixOperator": return nil
+    case "integerLiteral": return "1"
+    case "regexLiteralPattern": return "a"
+    case "floatLiteral": return "1.0"
+    case "dollarIdentifier": return "$0"
+    case "#", "rawStringPoundDelimiter", "regexPoundDelimiter": return "#"
+    case "'", "": return nil
+    default: return name
+    }
+  }
+}
+
 /// Matching delimiters. An optional opening delimiter with a matching optional
 /// closing delimiter later in the layout encloses the children between them,
 /// which can't be present without the delimiters.
-private let delimiters: [Token: Token] = [
+let delimiters: [Token: Token] = [
   .leftParen: .rightParen, .leftSquare: .rightSquare, .leftAngle: .rightAngle, .leftBrace: .rightBrace,
 ]
 
 /// Where the starters of a slot are asked for: the slot holding the node
 /// with the slot, and the conditions that hold on the node holding it.
-struct Site {
-  let heldBy: SlotName?
-  let conditions: Set<Condition>
+public struct Site {
+  public let heldBy: SlotName?
+  public let conditions: Set<Condition>
   /// The choices of slots with node choices that the node's enclosing nodes
   /// decide.
-  var selectedChoices: [SlotName: String] = [:]
+  public var selectedChoices: [SlotName: String] = [:]
   /// Whether the restrictions of starters apply.
-  var appliesRestrictions = true
+  public var appliesRestrictions = true
   /// Whether a blank line is between the node and the position.
-  var isAfterBlankLine = false
+  public var isAfterBlankLine = false
+
+  public init(
+    heldBy: SlotName?,
+    conditions: Set<Condition>,
+    selectedChoices: [SlotName: String] = [:],
+    appliesRestrictions: Bool = true,
+    isAfterBlankLine: Bool = false
+  ) {
+    self.heldBy = heldBy
+    self.conditions = conditions
+    self.selectedChoices = selectedChoices
+    self.appliesRestrictions = appliesRestrictions
+    self.isAfterBlankLine = isAfterBlankLine
+  }
 
   /// A node not held by a slot with annotations of its own.
-  static let anywhere = Site(heldBy: nil, conditions: [])
+  public static let anywhere = Site(heldBy: nil, conditions: [])
   /// Any starter of a slot, for spelling a witness, whose starter has been
   /// decided already, and for validating annotations.
-  static let unrestricted = Site(heldBy: nil, conditions: [], appliesRestrictions: false)
+  public static let unrestricted = Site(heldBy: nil, conditions: [], appliesRestrictions: false)
 }
 
 /// The position of an element in a collection.
-enum ElementPosition {
+public enum ElementPosition {
   case first
   case later
 }
 
-final class Grammar {
-  let nodes: [SyntaxNodeKind: Node]
+public final class Grammar {
+  public let nodes: [SyntaxNodeKind: Node]
   /// The kind for the name of a runtime `SyntaxKind`, e.g. "functionCallExpr".
-  let kindsByName: [String: SyntaxNodeKind]
+  public let kindsByName: [String: SyntaxNodeKind]
 
   // MARK: Compiled annotations
 
   /// The elements that can follow an expression in a sequence expression.
-  private(set) var sequenceContinuationKinds: [SyntaxNodeKind] = []
-  private var kindClasses: [SyntaxNodeKind: KindClass] = [:]
-  private struct StarterRule {
+  public private(set) var sequenceContinuationKinds: [SyntaxNodeKind] = []
+  var kindClasses: [SyntaxNodeKind: KindClass] = [:]
+  struct StarterRule {
     let heldBy: SlotName?
     let restriction: Restriction
     let condition: Condition?
     let context: Context?
   }
-  private var starterRules: [SlotName: [StarterRule]] = [:]
+  var starterRules: [SlotName: [StarterRule]] = [:]
   /// The slots that hold a node with restricted starters of their own.
-  private var holdersWithRestrictions: Set<SlotName> = []
-  private var roleRules: [SlotName: [(heldBy: SlotName?, role: IdentifierRole, condition: Condition?)]] = [:]
-  private var readings: [SyntaxNodeKind: [(kind: SyntaxNodeKind, after: String)]] = [:]
-  private var wrapperRules: [SyntaxNodeKind: (only: Set<SyntaxNodeKind>, unless: Condition?)] = [:]
-  private(set) var choiceRules: [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
-  private var additionalStarters: [SlotName: [Starter: [[String]]]] = [:]
+  var holdersWithRestrictions: Set<SlotName> = []
+  var roleRules: [SlotName: [(heldBy: SlotName?, role: IdentifierRole, condition: Condition?)]] = [:]
+  var readings: [SyntaxNodeKind: [(kind: SyntaxNodeKind, after: String)]] = [:]
+  var wrapperRules: [SyntaxNodeKind: (only: Set<SyntaxNodeKind>, unless: Condition?)] = [:]
+  public private(set) var choiceRules: [(slot: SlotName, enclosing: SyntaxNodeKind, choices: [SyntaxNodeKind: String])] = []
+  var additionalStarters: [SlotName: [Starter: [[String]]]] = [:]
   /// The number of witness variants: the most alternatives of a witness.
-  private(set) var witnessVariantCount = 1
-  private var elementStarters: [SyntaxNodeKind: (first: Set<Starter>, later: Set<Starter>)] = [:]
-  private var prerequisites: [String: String] = [:]
-  private var nonEmptyKinds: Set<SyntaxNodeKind> = []
-  private var noTriviaWrappers: Set<SyntaxNodeKind> = []
-  private var noNewlineStarters: [SyntaxNodeKind: Set<Starter>] = [:]
-  private var notAfterBlankLineSlots: Set<SlotName> = []
-  private var lineStartStarters: Set<Starter> = []
-  private var newlineSeparatedKinds: Set<SyntaxNodeKind> = []
-  private var witnesses: [SyntaxNodeKind: [Starter: [String]]] = [:]
-  private var contextSlots: [(context: Context, slot: SlotName, condition: Condition?)] = []
-  private var contextBoundaries: Set<SyntaxNodeKind> = []
+  public private(set) var witnessVariantCount = 1
+  var elementStarters: [SyntaxNodeKind: (first: Set<Starter>, later: Set<Starter>)] = [:]
+  var prerequisites: [String: String] = [:]
+  var nonEmptyKinds: Set<SyntaxNodeKind> = []
+  var noTriviaWrappers: Set<SyntaxNodeKind> = []
+  var noNewlineStarters: [SyntaxNodeKind: Set<Starter>] = [:]
+  var notAfterBlankLineSlots: Set<SlotName> = []
+  var lineStartStarters: Set<Starter> = []
+  var newlineSeparatedKinds: Set<SyntaxNodeKind> = []
+  var witnesses: [SyntaxNodeKind: [Starter: [String]]] = [:]
+  var contextSlots: [(context: Context, slot: SlotName, condition: Condition?)] = []
+  var contextBoundaries: Set<SyntaxNodeKind> = []
 
   // MARK: Tables
 
-  private struct Table {
+  struct Table {
     /// The concrete kinds for each base kind, e.g. all expressions for `.expr`.
     var concreteKinds: [SyntaxNodeKind: [SyntaxNodeKind]] = [:]
     var first: [SyntaxNodeKind: Set<Starter>] = [:]
     var nullable: Set<SyntaxNodeKind> = []
   }
 
-  private var tables: [Context: Table] = [:]
+  var tables: [Context: Table] = [:]
 
-  init(includeExperimental: Bool = false, annotations: [Annotation] = allAnnotations) {
+  public init(includeExperimental: Bool = false, annotations: [Annotation] = allAnnotations) {
     var nodes: [SyntaxNodeKind: Node] = [:]
     var kindsByName: [String: SyntaxNodeKind] = [:]
     for node in SYNTAX_NODES where includeExperimental || node.experimentalFeature == nil {
@@ -193,7 +230,7 @@ final class Grammar {
   /// The problems of annotations that don't match the grammar: slots that
   /// don't exist, choices a slot doesn't have, kinds in two classes, and
   /// witnesses that don't start with their starter.
-  func validate(_ annotations: [Annotation]) -> [String] {
+  public func validate(_ annotations: [Annotation]) -> [String] {
     var problems: [String] = []
     // A child of the layout, or a choice of a child with node choices.
     func child(of slot: SlotName) -> Child? {
@@ -342,7 +379,7 @@ final class Grammar {
 
   /// The slots holding a node of `kind` that have no annotation as a holder,
   /// for annotations that depend on the slot holding a node.
-  func holdersWithoutAnnotations(of kind: SyntaxNodeKind) -> [SlotName] {
+  public func holdersWithoutAnnotations(of kind: SyntaxNodeKind) -> [SlotName] {
     var result: [SlotName] = []
     for node in SYNTAX_NODES where nodes[node.kind] != nil {
       for child in node.layoutNode?.nonUnexpectedChildren ?? [] {
@@ -361,21 +398,21 @@ final class Grammar {
 
   /// The concrete kinds of a base kind that can start a node of it in the
   /// context.
-  func concreteKinds(of base: SyntaxNodeKind, in context: Context) -> [SyntaxNodeKind]? {
+  public func concreteKinds(of base: SyntaxNodeKind, in context: Context) -> [SyntaxNodeKind]? {
     tables[context]!.concreteKinds[base]
   }
 
   /// All base kinds with concrete kinds, and their concrete kinds.
-  func allConcreteKinds(in context: Context) -> [SyntaxNodeKind: [SyntaxNodeKind]] {
+  public func allConcreteKinds(in context: Context) -> [SyntaxNodeKind: [SyntaxNodeKind]] {
     tables[context]!.concreteKinds
   }
 
-  func first(of kind: SyntaxNodeKind, in context: Context) -> Set<Starter> {
+  public func first(of kind: SyntaxNodeKind, in context: Context) -> Set<Starter> {
     tables[context]!.first[kind, default: []]
   }
 
   /// The starters of an element of a collection at the position.
-  func elementStarters(of kind: SyntaxNodeKind, at position: ElementPosition, in context: Context) -> Set<Starter> {
+  public func elementStarters(of kind: SyntaxNodeKind, at position: ElementPosition, in context: Context) -> Set<Starter> {
     guard let elementChoices = nodes[kind]?.collectionNode?.elementChoices else {
       return []
     }
@@ -388,7 +425,7 @@ final class Grammar {
 
   /// The role of an identifier starter at a site: the role for the slot
   /// holding the node if it has its own, and otherwise the one for any slot.
-  func role(of starter: Starter, at site: Site?) -> IdentifierRole? {
+  public func role(of starter: Starter, at site: Site?) -> IdentifierRole? {
     guard case .identifier(let owner, let child) = starter, let rules = roleRules[SlotName(owner, child)] else {
       return nil
     }
@@ -401,7 +438,7 @@ final class Grammar {
 
   /// The kinds a node of `kind` can be read as when more text follows, with
   /// their children after the node's tokens.
-  func readings(of kind: SyntaxNodeKind) -> [(kind: SyntaxNodeKind, children: [Child])] {
+  public func readings(of kind: SyntaxNodeKind) -> [(kind: SyntaxNodeKind, children: [Child])] {
     readings[kind, default: []].compactMap { reading in
       guard let children = nodes[reading.kind]?.layoutNode?.nonUnexpectedChildren,
         let index = children.firstIndex(where: { $0.identifier.text == reading.after })
@@ -413,12 +450,12 @@ final class Grammar {
   }
 
   /// Whether nodes held by the slot have restrictions of their own.
-  func hasRestrictions(heldBy slot: SlotName) -> Bool {
+  public func hasRestrictions(heldBy slot: SlotName) -> Bool {
     holdersWithRestrictions.contains(slot)
   }
 
   /// Whether a collection has at least one element.
-  func isNonEmpty(_ kind: SyntaxNodeKind) -> Bool {
+  public func isNonEmpty(_ kind: SyntaxNodeKind) -> Bool {
     nonEmptyKinds.contains(kind)
   }
 
@@ -426,49 +463,45 @@ final class Grammar {
   /// trivia.
   /// The starters of a wrapper's slot after the wrapped node that don't follow
   /// a newline.
-  func startersRequiringNoNewline(wrapper kind: SyntaxNodeKind) -> Set<Starter> {
+  public func startersRequiringNoNewline(wrapper kind: SyntaxNodeKind) -> Set<Starter> {
     noNewlineStarters[kind, default: []]
   }
 
-  func requiresNoTriviaBefore(wrapper kind: SyntaxNodeKind) -> Bool {
+  public func requiresNoTriviaBefore(wrapper kind: SyntaxNodeKind) -> Bool {
     noTriviaWrappers.contains(kind)
   }
 
   /// Whether a starter is written only at the start of a line.
-  func requiresLineStart(_ starter: Starter) -> Bool {
+  public func requiresLineStart(_ starter: Starter) -> Bool {
     lineStartStarters.contains(starter)
   }
 
   /// Whether the elements of a collection are separated by a newline or ';'.
-  func isNewlineSeparated(_ kind: SyntaxNodeKind) -> Bool {
+  public func isNewlineSeparated(_ kind: SyntaxNodeKind) -> Bool {
     newlineSeparatedKinds.contains(kind)
   }
 
   /// The annotated witness of a starter beginning a node of the kind.
-  func annotatedWitness(for starter: Starter, kind: SyntaxNodeKind) -> [String]? {
+  public func annotatedWitness(for starter: Starter, kind: SyntaxNodeKind) -> [String]? {
     witnesses[kind]?[starter]
   }
 
   /// The witness of a starter that a slot accepts in addition to those of its
   /// kind.
-  func additionalStarterWitness(for starter: Starter, slot: SlotName, variant: Int) -> [String]? {
+  public func additionalStarterWitness(for starter: Starter, slot: SlotName, variant: Int) -> [String]? {
     additionalStarters[slot]?[starter].map { $0[min(variant, $0.count - 1)] }
   }
 
   /// The context that a slot starts, given the node holding it, if any.
-  func context(startedBy slot: SlotName, holder: Syntax) -> Context? {
-    contextSlots.first { $0.slot == slot && ($0.condition?.holds(on: holder) ?? true) }?.context
+  public func context(startedBy slot: SlotName, conditions: Set<Condition>) -> Context? {
+    contextSlots.first { $0.slot == slot && ($0.condition.map { conditions.contains($0) } ?? true) }?.context
   }
 
   /// Whether nodes of the kind start a context of their own.
-  func isContextBoundary(_ kind: SyntaxNodeKind) -> Bool {
+  public func isContextBoundary(_ kind: SyntaxNodeKind) -> Bool {
     contextBoundaries.contains(kind)
   }
 
-  /// The conditions of the annotations that hold on a node.
-  func conditions(on node: Syntax) -> Set<Condition> {
-    Set(Condition.allCases.filter { $0.holds(on: node) })
-  }
 
   // MARK: FIRST
 
@@ -541,7 +574,7 @@ final class Grammar {
 
   /// The starters of a sequence of children of `owner`, and whether all of them
   /// can be absent.
-  func startersOfSequence(
+  public func startersOfSequence(
     _ children: [Child],
     owner: SyntaxNodeKind,
     in context: Context,
@@ -589,7 +622,7 @@ final class Grammar {
   }
 
   /// The starters of a child of `owner`, where `owner` is at `site`.
-  func starters(of child: Child, owner: SyntaxNodeKind, in context: Context, at site: Site) -> Set<Starter> {
+  public func starters(of child: Child, owner: SyntaxNodeKind, in context: Context, at site: Site) -> Set<Starter> {
     let slot = SlotName(owner, child.identifier.text)
     if site.isAfterBlankLine && notAfterBlankLineSlots.contains(slot) {
       return []
@@ -671,7 +704,7 @@ final class Grammar {
     return result
   }
 
-  func isNullable(_ child: Child, in context: Context) -> Bool {
+  public func isNullable(_ child: Child, in context: Context) -> Bool {
     switch child.kind {
     case .node(let kind):
       return tables[context]!.nullable.contains(kind)
@@ -690,18 +723,18 @@ final class Grammar {
 
   /// A node kind that can wrap a node as its first child, with the starters of
   /// its slot after the wrapped node.
-  struct Wrapper {
-    let kind: SyntaxNodeKind
-    let starters: Set<Starter>
+  public struct Wrapper {
+    public let kind: SyntaxNodeKind
+    public let starters: Set<Starter>
     /// The wrapper's children after the wrapped node. Empty for a sequence
     /// expression, which continues with an operator.
-    let children: [Child]
+    public let children: [Child]
   }
 
   /// The wrappers of a node of `kind`: nodes of the same base kind whose first
   /// child accepts `kind`, so they can take the place of the node, except
   /// those that don't wrap it, given the conditions that hold on it.
-  func wrappers(
+  public func wrappers(
     of kind: SyntaxNodeKind,
     in context: Context,
     conditions: Set<Condition> = [],

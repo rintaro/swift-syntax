@@ -1,0 +1,839 @@
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+// The walk from a position in a syntax tree to the expectations at it: what
+// can be inserted into an open slot, and what can extend a node that ends
+// right before the position.
+
+@_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
+
+public struct Expectation {
+  public enum Kind: String {
+    /// A new node in an open slot of a node containing the position.
+    case insert
+    /// A node wrapping a node that ends right before the position.
+    case extend
+    /// A missing node that the parser recovered at the position.
+    case missing
+  }
+
+  public let kind: Kind
+  /// Where the expectation comes from, e.g. 'FunctionCallExprSyntax.additionalTrailingClosures'.
+  public let source: String
+  public let starters: Set<CompletionStarter>
+  /// The node a starter written at the position becomes part of: the node with
+  /// the open slot, the collection, the wrapper, or the parent of the missing
+  /// node.
+  public let nodeKind: CompletionGrammar.Kind
+  /// Where that node starts. A wrapper starts where the node it wraps starts.
+  public let nodeStart: AbsolutePosition
+  /// What a starter begins, for completing it into a witness.
+  let witnessSource: WitnessSource
+  /// Where the node with the slots is, for the slots of an existing node, e.g.
+  /// the missing name of the member access in 'foo.'. It decides the role of
+  /// identifier starters.
+  var site: Site? = nil
+}
+
+extension Expectation {
+  func filtering(_ isIncluded: (CompletionStarter) -> Bool) -> Expectation {
+    Expectation(
+      kind: kind,
+      source: source,
+      starters: starters.filter(isIncluded),
+      nodeKind: nodeKind,
+      nodeStart: nodeStart,
+      witnessSource: witnessSource,
+      site: site
+    )
+  }
+}
+
+/// What a starter of an expectation begins.
+enum WitnessSource {
+  /// The sequence of children of `owner`.
+  case children([CompletionGrammar.Child], owner: CompletionGrammar.Kind)
+  /// A node of the kind.
+  case kind(CompletionGrammar.Kind)
+  /// An operator continuing a sequence expression.
+  case sequenceContinuation
+}
+
+/// The tokens around the position.
+public struct Boundary {
+  /// The last present token that ends at or before the position.
+  public let previous: TokenSyntax?
+  /// The first present token that ends after the position.
+  public let next: TokenSyntax
+  /// Whether there is trivia between `previous` and the position.
+  public let hasTriviaBefore: Bool
+  /// Whether that trivia contains a newline.
+  public let hasNewlineBefore: Bool
+  /// Whether that trivia contains a blank line.
+  public let hasBlankLineBefore: Bool
+  /// The position.
+  public let position: AbsolutePosition
+
+  public init?(tree: SourceFileSyntax, offset: AbsolutePosition, source: [UInt8]) {
+    self.position = offset
+    var next: TokenSyntax?
+    if let found = tree.token(at: offset) {
+      if found.tokenKind != .endOfFile, found.endPositionBeforeTrailingTrivia <= offset {
+        next = found.nextToken(viewMode: .sourceAccurate)
+      } else {
+        next = found
+      }
+    } else if offset == tree.endPosition {
+      next = tree.endOfFileToken
+    }
+    guard let next, next.positionAfterSkippingLeadingTrivia >= offset else {
+      // No token, or the position is in the middle of a token's text.
+      return nil
+    }
+    self.next = next
+    self.previous = next.previousToken(viewMode: .sourceAccurate)
+    let triviaStart = previous?.endPositionBeforeTrailingTrivia.utf8Offset ?? 0
+    let trivia = source[triviaStart..<offset.utf8Offset]
+    self.hasTriviaBefore = !trivia.isEmpty
+    self.hasNewlineBefore = trivia.contains(UInt8(ascii: "\n")) || trivia.contains(UInt8(ascii: "\r"))
+    let newlines = String(decoding: trivia, as: UTF8.self).filter(\.isNewline).count
+    self.hasBlankLineBefore = newlines >= 2
+  }
+}
+
+/// A child slot of a node in the tree, with the grammar child it corresponds to.
+private struct Slot {
+  let child: CompletionGrammar.Child
+  let raw: RawSyntax?
+  let start: AbsolutePosition
+  let end: AbsolutePosition
+
+  /// Whether the slot has no text: absent, an empty collection, or missing.
+  var isEmpty: Bool { start == end }
+
+  /// Whether the slot is absent or an empty collection, not missing.
+  var isAbsent: Bool {
+    guard let raw else {
+      return true
+    }
+    return raw.kind.isSyntaxCollection && raw.layoutView?.children.isEmpty == true
+  }
+}
+
+
+public final class ExpectationWalker {
+  let grammar: CompletionGrammar
+  /// The context of the position being walked.
+  private var context: CompletionContext = .general
+  /// Whether a blank line is between the token before the position and it.
+  private var isAfterBlankLine = false
+
+  public init(grammar: CompletionGrammar = .shared) {
+    self.grammar = grammar
+  }
+
+  public func expectations(at boundary: Boundary) -> [Expectation] {
+    // Each expectation is in the context of the node it comes from, e.g. the
+    // slot of the next token can be in a matching pattern while the node
+    // before the position isn't.
+    isAfterBlankLine = boundary.hasBlankLineBefore
+    context = self.context(of: contextNode(boundary))
+    // A missing node at the position has to be written first: the nodes
+    // containing it can't be extended or followed until it is.
+    let missing = missingExpectations(boundary)
+    if !missing.isEmpty {
+      return applyLineStart(missing, boundary: boundary)
+    }
+    let atNext = nextSlotExpectations(boundary)
+    var result: [Expectation] = []
+    guard let previous = boundary.previous else {
+      context = .general
+      return applyLineStart(
+        merge(result + containerExpectations(container: Syntax(boundary.next.root), boundary: boundary), atNext),
+        boundary: boundary
+      )
+    }
+
+    // Walk up the right spine: the nodes whose last present token is `previous`.
+    var node: Syntax = Syntax(previous)
+    while let parent = node.parent, parent.lastToken(viewMode: .sourceAccurate)?.id == previous.id {
+      context = self.context(of: parent)
+      result += spineExpectations(parent, boundary: boundary)
+      node = parent
+    }
+    // The first node that extends past the position.
+    if let container = node.parent {
+      context = self.context(of: container)
+      result += containerExpectations(container: container, boundary: boundary)
+    }
+    return applyLineStart(merge(result, atNext), boundary: boundary)
+  }
+
+  /// Remove the starters written only at the start of a line if the position
+  /// isn't at one.
+  private func applyLineStart(_ expectations: [Expectation], boundary: Boundary) -> [Expectation] {
+    let isLineStart = boundary.previous == nil || boundary.hasNewlineBefore
+    return expectations.map { expectation in
+      isLineStart ? expectation : expectation.filtering { !grammar.requiresLineStart($0) }
+    }.filter { !$0.starters.isEmpty }
+  }
+
+  /// `expectations` followed by those of `atNext` for other nodes, e.g. not
+  /// the element before the next statement when the statement before the
+  /// position is followed by one in the same list.
+  private func merge(_ expectations: [Expectation], _ atNext: [Expectation]) -> [Expectation] {
+    let expectations = expectations.filter { !$0.starters.isEmpty }
+    return expectations
+      + atNext.filter { next in
+        !expectations.contains { $0.nodeKind == next.nodeKind && $0.nodeStart == next.nodeStart }
+      }
+  }
+
+  // MARK: Identifier roles
+
+  /// The role of an identifier starter of an expectation. The identifier's
+  /// node is the node with the expectation's slots, or a node one of those
+  /// slots holds, e.g. the name reference in the member name slot of a member
+  /// access.
+  public func role(of starter: CompletionStarter, in expectation: Expectation) -> IdentifierRole? {
+    guard case .identifier(let slot) = starter else {
+      return nil
+    }
+    let owner = slot.kind
+    guard true else {
+      return nil
+    }
+    guard let site = expectation.site, case .children(let children, let slotsOwner) = expectation.witnessSource else {
+      return grammar.role(of: starter, at: nil)
+    }
+    if owner == slotsOwner {
+      return grammar.role(of: starter, at: site)
+    }
+    func holds(_ child: CompletionGrammar.Child) -> Bool {
+      switch child.kind {
+      // A node of the identifier's kind, or of its base kind, e.g. the type of
+      // an attribute name.
+      case .node(let kind): return kind == owner || kind == grammar.base(of: owner)
+      case .choices(let choices): return choices.contains(where: holds)
+      default: return false
+      }
+    }
+    if let holder = children.first(where: holds) {
+      let holderSite = Site(heldBy: CompletionGrammar.Slot(slotsOwner, holder.name), conditions: site.conditions)
+      return grammar.role(of: starter, at: holderSite)
+    }
+    // A node further down, e.g. the name reference of the property component
+    // that the component slot of a key path component holds.
+    if let holder = holderSlot(of: owner, in: children, owner: slotsOwner, depth: 3) {
+      return grammar.role(of: starter, at: Site(heldBy: holder, conditions: []))
+    }
+    return grammar.role(of: starter, at: nil)
+  }
+
+  /// The slot holding a node of `kind` in the nodes that `children` hold, at
+  /// most `depth` levels down.
+  private func holderSlot(of kind: CompletionGrammar.Kind, in children: [CompletionGrammar.Child], owner: CompletionGrammar.Kind, depth: Int) -> CompletionGrammar.Slot? {
+    guard depth > 0 else {
+      return nil
+    }
+    func kinds(of child: CompletionGrammar.Child) -> [CompletionGrammar.Kind] {
+      switch child.kind {
+      case .node(let kind): return [kind]
+      case .choices(let choices): return choices.flatMap(kinds)
+      default: return []
+      }
+    }
+    for child in children {
+      for childKind in kinds(of: child) {
+        if childKind == kind {
+          return CompletionGrammar.Slot(owner, child.name)
+        }
+        if let layout = grammar.layout(of: childKind),
+          let found = holderSlot(of: kind, in: layout.filter { !$0.isUnexpected }, owner: childKind, depth: depth - 1)
+        {
+          return found
+        }
+      }
+    }
+    return nil
+  }
+
+  // MARK: Context
+
+  /// Where the slots of `node` are: the slot holding it, or the collection
+  /// it's an element of, the conditions on the node holding it, and the
+  /// choices its enclosing nodes decide.
+  private func site(of node: Syntax) -> Site {
+    var held = node
+    if let parent = node.parent, let parentKind = kind(of: parent), grammar.isCollection(parentKind) {
+      held = parent
+    }
+    let conditions = holdingConditions(on: node)
+    guard let holder = held.parent else {
+      return Site(
+        heldBy: nil,
+        conditions: conditions,
+        selectedChoices: selectedChoices(of: node),
+        isAfterBlankLine: isAfterBlankLine
+      )
+    }
+    let slot = slots(of: holder)?.first(where: { $0.raw?.id == held.raw.id })
+    let heldBy = slot.flatMap { slot in kind(of: holder).map { CompletionGrammar.Slot($0, slot.child.name) } }
+    return Site(
+      heldBy: heldBy,
+      conditions: conditions.union(holdingConditions(on: holder)),
+      selectedChoices: selectedChoices(of: node),
+      isAfterBlankLine: isAfterBlankLine
+    )
+  }
+
+  /// The choices of the slots of `node` that its enclosing nodes decide, e.g.
+  /// the content of a conditional compilation clause in a member block.
+  private func selectedChoices(of node: Syntax) -> [CompletionGrammar.Slot: String] {
+    guard let kind = kind(of: node) else {
+      return [:]
+    }
+    var result: [CompletionGrammar.Slot: String] = [:]
+    for rule in grammar.choiceRules where rule.slot.kind == kind {
+      var current: Syntax? = node
+      while let candidate = current, self.kind(of: candidate) != rule.enclosing {
+        current = candidate.parent
+      }
+      if let parentKind = current?.parent.flatMap({ self.kind(of: $0) }), let choice = rule.choices[parentKind] {
+        result[rule.slot] = choice
+      }
+    }
+    return result
+  }
+
+  /// The starters of a sequence of children of `node`.
+  private func starters(of children: [CompletionGrammar.Child], in node: Syntax, kind: CompletionGrammar.Kind) -> Set<CompletionStarter> {
+    grammar.startersOfSequence(children, owner: kind, in: context, at: site(of: node)).0
+  }
+
+  /// The node whose context is the position's: the first missing token
+  /// between the tokens around the position, which is in the slot being
+  /// written, or the innermost node containing both tokens.
+  private func contextNode(_ boundary: Boundary) -> Syntax {
+    var token = boundary.previous?.nextToken(viewMode: .all) ?? boundary.next.root.firstToken(viewMode: .all)
+    while let current = token, current.id != boundary.next.id {
+      if current.presence == .missing {
+        return Syntax(current)
+      }
+      token = current.nextToken(viewMode: .all)
+    }
+    guard let previous = boundary.previous else {
+      return Syntax(boundary.next)
+    }
+    var ancestors: Set<SyntaxIdentifier> = []
+    var node: Syntax? = Syntax(previous)
+    while let current = node {
+      ancestors.insert(current.id)
+      node = current.parent
+    }
+    node = Syntax(boundary.next)
+    while let current = node, !ancestors.contains(current.id) {
+      node = current.parent
+    }
+    return node ?? Syntax(boundary.next)
+  }
+
+  /// The context of `node`: the context started by the nearest slot holding
+  /// it that starts one, up to a node starting a context of its own.
+  private func context(of node: Syntax) -> CompletionContext {
+    var current = node
+    while let parent = current.parent, let kind = kind(of: parent) {
+      if grammar.isContextBoundary(kind) {
+        return .general
+      }
+      if let slot = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id }),
+        let context = grammar.context(
+          startedBy: CompletionGrammar.Slot(kind, slot.child.name),
+          conditions: holdingConditions(on: parent)
+        )
+      {
+        return context
+      }
+      current = parent
+    }
+    return .general
+  }
+
+  // MARK: The slot at the next token
+
+  /// The expectations of the slot the next token fills: text written at the
+  /// position can take the slot, e.g. the member name in '.|' followed by
+  /// 'return obj' on the next line, which the parser reads as '.return', or
+  /// in '.|x', where the text written becomes part of 'x'.
+  private func nextSlotExpectations(_ boundary: Boundary) -> [Expectation] {
+    let next = boundary.next
+    guard next.tokenKind != .endOfFile, next.positionAfterSkippingLeadingTrivia >= boundary.position else {
+      return []
+    }
+    // The innermost node that contains both the position and the next token.
+    // The nodes below it start at the next token, and the slot of the one
+    // directly below it is the slot the next token fills.
+    var node = Syntax(next)
+    while let parent = node.parent, parent.positionAfterSkippingLeadingTrivia >= boundary.position {
+      node = parent
+    }
+    guard let parent = node.parent, let kind = kind(of: parent) else {
+      return []
+    }
+    // The context of the slot, which the node filling it is in.
+    context = self.context(of: node)
+    if grammar.isCollection(kind) {
+      // Before an element, where elements are separated by a newline, with a
+      // newline on both sides.
+      let hasNewlineAfter =
+        boundary.position <= next.position && next.leadingTrivia.contains(where: \.isNewline)
+      let isSeparatedBefore =
+        boundary.hasNewlineBefore || boundary.previous == nil
+        || [.leftBrace, .semicolon].contains(boundary.previous!.tokenKind)
+      guard grammar.isNewlineSeparated(kind), hasNewlineAfter, isSeparatedBefore else {
+        return []
+      }
+      let position: ElementPosition = parent.children(viewMode: .sourceAccurate).first?.id == node.id ? .first : .later
+      return [
+        Expectation(
+          kind: .insert,
+          source: "\(grammar.name(of: kind)) element before the next token",
+          starters: grammar.elementStarters(of: kind, at: position, in: context),
+          nodeKind: kind,
+          nodeStart: parent.position,
+          witnessSource: .kind(kind)
+        )
+      ]
+    }
+    // Not a slot of unexpected nodes, which nothing is written into.
+    guard let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id }), !slot.child.isUnexpected else {
+      return []
+    }
+    return [
+      Expectation(
+        kind: .insert,
+        source: "\(grammar.name(of: kind)).\(slot.child.name) at the next token",
+        starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent)),
+        nodeKind: kind,
+        nodeStart: parent.position,
+        witnessSource: .children([slot.child], owner: kind),
+        site: site(of: parent)
+      )
+    ]
+  }
+
+  // MARK: Missing nodes
+
+  /// Where `node` starts once text is written at the position. A node whose
+  /// tokens before the position are all missing is placed after the trivia
+  /// following the position, and starts at the position once written.
+  private func start(of node: Syntax, at boundary: Boundary) -> AbsolutePosition {
+    min(node.position, boundary.position)
+  }
+
+  /// Whether `token` is in an element of a collection whose tokens are all
+  /// missing.
+  private func isInMissingElement(_ token: TokenSyntax) -> Bool {
+    var node = Syntax(token)
+    while let parent = node.parent {
+      if let parentKind = kind(of: parent), grammar.isCollection(parentKind) {
+        guard node.tokens(viewMode: .all).allSatisfy({ $0.presence == .missing }) else {
+          return false
+        }
+        // The element can be omitted if the collection has other elements or
+        // can be empty, e.g. not the condition of 'if'.
+        let hasOtherElements = parent.children(viewMode: .sourceAccurate).contains { $0.id != node.id }
+        return hasOtherElements || !grammar.isNonEmpty(parentKind)
+      }
+      node = parent
+    }
+    return false
+  }
+
+  /// The empty slots right before `node` in the nodes it starts, e.g. the
+  /// import kind before the missing path of 'import |': `node` has no text
+  /// before the position, so the slots before it can be written first.
+  private func emptySlotsBefore(_ node: Syntax, boundary: Boundary) -> [Expectation] {
+    var result: [Expectation] = []
+    var current = node
+    while var owner = current.parent {
+      // The first element of a collection: the slots before the collection.
+      if let ownerKind = kind(of: owner), grammar.isCollection(ownerKind) {
+        guard owner.children(viewMode: .sourceAccurate).first?.id == current.id, let holder = owner.parent else {
+          break
+        }
+        current = owner
+        owner = holder
+      }
+      guard let kind = kind(of: owner), let slots = slots(of: owner),
+        let index = slots.firstIndex(where: { $0.raw?.id == current.raw.id })
+      else {
+        break
+      }
+      // The other choices of the slot, which the parser decided by the missing
+      // node, e.g. an optional or subscript component instead of the missing
+      // property name of '\Person.'. Only for a node that is all missing, not
+      // e.g. a declaration with a missing attribute name.
+      if case .choices = slots[index].child.kind,
+        current.tokens(viewMode: .all).allSatisfy({ $0.presence == .missing })
+      {
+        result.append(
+          Expectation(
+            kind: .missing,
+            source: "\(grammar.name(of: kind)).\(slots[index].child.name) for the missing node",
+            starters: starters(of: [slots[index].child], in: owner, kind: kind),
+            nodeKind: kind,
+            nodeStart: start(of: owner, at: boundary),
+            witnessSource: .children([slots[index].child], owner: kind),
+            site: site(of: owner)
+          )
+        )
+      }
+      let before = slots[..<index].filter { !$0.child.isUnexpected }
+      // Absent, not missing: a missing token before `current` is written
+      // first, e.g. the missing period that has a present twin in 'foo.'.
+      let empty = before.reversed().prefix(while: { $0.isAbsent }).reversed()
+      if !empty.isEmpty {
+        let children = empty.map(\.child)
+        result.append(
+          Expectation(
+            kind: .missing,
+            source: "\(grammar.name(of: kind)).\(children.map(\.name).joined(separator: ", ")) before the missing node",
+            starters: starters(of: children, in: owner, kind: kind),
+            nodeKind: kind,
+            nodeStart: start(of: owner, at: boundary),
+            witnessSource: .children(children, owner: kind),
+            site: site(of: owner)
+          )
+        )
+      }
+      // Further up only if nothing before `current` in `owner` has text.
+      guard empty.count == before.count else {
+        break
+      }
+      current = owner
+    }
+    return result
+  }
+
+  /// Whether `token` is a missing token whose present twin is the previous
+  /// token, in unexpected nodes: the parser's recovery can put a present token
+  /// in unexpected nodes and add a missing token of the same kind after them,
+  /// e.g. the '.' of 'foo.' at the end of a line. The token is already written.
+  private func isRecoveredTwin(_ token: TokenSyntax, boundary: Boundary) -> Bool {
+    guard token.presence == .missing, let previous = boundary.previous else {
+      return false
+    }
+    return previous.tokenKind == token.tokenKind && previous.parent?.kind == .unexpectedNodes
+  }
+
+  private func isRecoveredTwin(slot: Slot, in node: Syntax, boundary: Boundary) -> Bool {
+    guard let raw = slot.raw,
+      let token = node.children(viewMode: .all).first(where: { $0.raw.id == raw.id })?.as(TokenSyntax.self)
+    else {
+      return false
+    }
+    return isRecoveredTwin(token, boundary: boundary)
+  }
+
+  private func missingExpectations(_ boundary: Boundary) -> [Expectation] {
+    var token = boundary.previous?.nextToken(viewMode: .all) ?? boundary.next.root.firstToken(viewMode: .all)
+    var result: [Expectation] = []
+    while let current = token, current.id != boundary.next.id {
+      // The parser's recovery can put a present token in unexpected nodes and
+      // add a missing token of the same kind after them, e.g. the '.' of 'foo.'
+      // at the end of a line. The token is already written.
+      if current.presence == .missing, !isRecoveredTwin(current, boundary: boundary), let parent = current.parent, let kind = kind(of: parent) {
+        if let base = grammar.base(of: kind), grammar.missingKinds.contains(kind) {
+          // A node written in place of the missing node becomes part of the
+          // missing node's parent.
+          let owner = parent.parent ?? parent
+          // The starters of the slot holding the missing node, with its
+          // restrictions, or of its base kind in a collection.
+          let ownerKind = self.kind(of: owner)
+          let slot = slots(of: owner)?.first(where: { $0.raw?.id == parent.raw.id })
+          let starters =
+            slot.flatMap { slot in
+              ownerKind.map { grammar.starters(of: slot.child, owner: $0, in: context, at: site(of: owner)) }
+            } ?? grammar.first(of: base, in: context)
+          result.append(
+            Expectation(
+              kind: .missing,
+              source: "\(grammar.name(of: kind))",
+              starters: starters,
+              nodeKind: self.kind(of: owner) ?? kind,
+              nodeStart: start(of: owner, at: boundary),
+              witnessSource: slot.flatMap { slot in ownerKind.map { .children([slot.child], owner: $0) } }
+                ?? .kind(base),
+              site: slot == nil ? nil : site(of: owner)
+            )
+          )
+          // The empty slots before the missing node, e.g. the label of the
+          // argument whose expression is missing in 'f(a: 1, |, b: 2)'.
+          result += emptySlotsBefore(parent, boundary: boundary)
+        } else if let slots = slots(of: parent), let index = slots.firstIndex(where: { $0.raw?.id == current.raw.id }) {
+          // The empty slots right before the missing token can be written
+          // first, e.g. the elements before the missing ']' of '[x, '.
+          let empty = slots[..<index].reversed()
+            .prefix(while: { $0.isEmpty && !isRecoveredTwin(slot: $0, in: parent, boundary: boundary) }).reversed()
+            .filter { !$0.child.isUnexpected }
+          let children = empty.map(\.child) + [slots[index].child]
+          let starters = starters(of: children, in: parent, kind: kind)
+          result.append(
+            Expectation(
+              kind: .missing,
+              source: "\(grammar.name(of: kind)).\(children.map(\.name).joined(separator: ", "))",
+              starters: starters,
+              nodeKind: kind,
+              nodeStart: start(of: parent, at: boundary),
+              witnessSource: .children(children, owner: kind),
+              site: site(of: parent)
+            )
+          )
+          if empty.count == slots[..<index].filter({ !$0.child.isUnexpected }).count {
+            result += emptySlotsBefore(parent, boundary: boundary)
+          }
+        }
+        // A missing token after this one can be written at the position only
+        // if this one can be omitted: it's in a collection element that's all
+        // missing, e.g. the argument the parser adds to 'foo('.
+        if !isInMissingElement(current) {
+          break
+        }
+      }
+      token = current.nextToken(viewMode: .all)
+    }
+    return result
+  }
+
+  // MARK: The right spine
+
+  /// The expectations of a node that ends right before the position: its open
+  /// slots after its last present child, its wrappers, and the next element if
+  /// it's in a collection.
+  private func spineExpectations(_ node: Syntax, boundary: Boundary) -> [Expectation] {
+    guard let kind = kind(of: node) else {
+      return []
+    }
+    var result: [Expectation] = []
+
+    // Open slots after the last child with text.
+    if let slots = slots(of: node), let lastIndex = slots.lastIndex(where: { !$0.isEmpty }) {
+      let trailing = slots[(lastIndex + 1)...].filter { $0.isEmpty && !$0.child.isUnexpected }
+      let starters = starters(of: trailing.map(\.child), in: node, kind: kind)
+      if !starters.isEmpty {
+        let names = trailing.map(\.child.name).joined(separator: ", ")
+        result.append(
+          Expectation(
+            kind: .insert,
+            source: "\(grammar.name(of: kind)) after its last child: \(names)",
+            starters: starters,
+            nodeKind: kind,
+            nodeStart: node.position,
+            witnessSource: .children(trailing.map(\.child), owner: kind),
+            site: site(of: node)
+          )
+        )
+      }
+    }
+
+    // Wrappers, if the slot holding the node accepts a wrapper of the same
+    // base kind, e.g. not for the trailing closure of a call.
+    // A sequence expression isn't wrapped: its last operand is. Nor is an
+    // operator in a sequence, e.g. the '+' of '1 +', which an operand follows.
+    let wrappers =
+      kind != grammar.kind(of: .sequenceExpr) && !grammar.sequenceContinuationKinds.contains(kind) && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(
+        of: kind,
+        in: context,
+        conditions: holdingConditions(on: node),
+        isAfterBlankLine: isAfterBlankLine
+      ) : []
+    // An operand of a sequence expression is continued by the sequence it's
+    // in, not by a sequence expression wrapping it.
+    let enclosingSequence = node.parent.flatMap { $0.kind == .exprList ? $0.parent : nil }
+      .flatMap { $0.kind == .sequenceExpr ? $0 : nil }
+    // An operand on the right spine of a node in a sequence, e.g. the call in
+    // 'try x.f()', which 'try' covers with the rest of the sequence, is
+    // continued by that sequence too.
+    var spineSequence: Syntax? = enclosingSequence
+    if spineSequence == nil {
+      var current = node
+      while let parent = current.parent, parent.lastToken(viewMode: .sourceAccurate)?.id == node.lastToken(viewMode: .sourceAccurate)?.id {
+        if parent.kind == .exprList, let sequence = parent.parent, sequence.kind == .sequenceExpr {
+          spineSequence = sequence
+          break
+        }
+        current = parent
+      }
+    }
+    for wrapper in wrappers {
+      if boundary.hasTriviaBefore && grammar.requiresNoTriviaBefore(wrapper: wrapper.kind) {
+        continue
+      }
+      let starters =
+        boundary.hasNewlineBefore
+        ? wrapper.starters.subtracting(grammar.startersRequiringNoNewline(wrapper: wrapper.kind)) : wrapper.starters
+      result.append(
+        Expectation(
+          kind: .extend,
+          source: "\(grammar.name(of: kind)) wrapped by \(grammar.name(of: wrapper.kind))",
+          starters: starters,
+          nodeKind: wrapper.kind,
+          nodeStart: wrapper.kind == grammar.kind(of: .sequenceExpr) ? (spineSequence ?? node).position : node.position,
+          witnessSource: wrapper.kind == grammar.kind(of: .sequenceExpr)
+            ? .sequenceContinuation : .children(wrapper.children, owner: wrapper.kind)
+        )
+      )
+    }
+
+    // Other kinds the node can be read as, e.g. a tuple type as the parameters
+    // of a function type.
+    for reading in grammar.readings(of: kind) {
+      let (starters, _) = grammar.startersOfSequence(reading.children, owner: reading.kind, in: context, at: .anywhere)
+      result.append(
+        Expectation(
+          kind: .extend,
+          source: "\(grammar.name(of: kind)) read as \(grammar.name(of: reading.kind))",
+          starters: starters,
+          nodeKind: reading.kind,
+          nodeStart: node.position,
+          witnessSource: .children(reading.children, owner: reading.kind)
+        )
+      )
+    }
+
+    // The next element of a collection. Statements and members are separated
+    // by a newline or ';'.
+    if let parent = node.parent, let parentKind = self.kind(of: parent), enclosingSequence == nil,
+      grammar.isCollection(parentKind),
+      !(grammar.isNewlineSeparated(parentKind) && !boundary.hasNewlineBefore
+        && boundary.previous?.tokenKind != .semicolon)
+    {
+      var starters = grammar.elementStarters(of: parentKind, at: .later, in: context)
+      // In a comma-separated collection, the next element needs a comma after
+      // the current one first.
+      if let separator = slots(of: node)?.first(where: { $0.child.name == "trailingComma" }),
+        separator.isEmpty
+      {
+        starters = [.token(",")]
+      }
+      result.append(
+        Expectation(
+          kind: .insert,
+          source: "\(grammar.name(of: parentKind)) next element",
+          starters: starters,
+          nodeKind: parentKind,
+          nodeStart: parent.position,
+          witnessSource: .kind(parentKind)
+        )
+      )
+    }
+    return result
+  }
+
+  // MARK: The container
+
+  /// The expectations of the first node that extends past the position: its
+  /// empty slots between the child before the position and the child after it.
+  private func containerExpectations(container: Syntax, boundary: Boundary) -> [Expectation] {
+    guard let kind = kind(of: container), let slots = slots(of: container) else {
+      return []
+    }
+    let position = boundary.previous?.endPositionBeforeTrailingTrivia ?? container.position
+    var children: [CompletionGrammar.Child] = []
+    for slot in slots where !slot.child.isUnexpected {
+      // The child containing `previous`, and the ones before it.
+      if slot.start < position || (slot.end <= position && !slot.isEmpty) {
+        continue
+      }
+      if slot.isEmpty {
+        children.append(slot.child)
+        continue
+      }
+      // The first child with text after the position. A collection can take a
+      // new element before its first one.
+      if case .collection = slot.child.kind {
+        children.append(slot.child)
+      }
+      break
+    }
+    let starters = starters(of: children, in: container, kind: kind)
+    let names = children.map(\.name).joined(separator: ", ")
+    return [
+      Expectation(
+        kind: .insert,
+        source: "\(grammar.name(of: kind)) slots: \(names)",
+        starters: starters,
+        nodeKind: kind,
+        nodeStart: container.position,
+        witnessSource: .children(children, owner: kind),
+        site: site(of: container)
+      )
+    ]
+  }
+
+  // MARK: Helpers
+
+  /// Whether the slot holding `node` in its parent accepts any node of the base
+  /// kind of `kind`.
+  private func slotAcceptsBase(of node: Syntax, kind: CompletionGrammar.Kind) -> Bool {
+    guard let base = grammar.base(of: kind), grammar.info(base).isBase, let parent = node.parent else {
+      return false
+    }
+    guard let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id }) else {
+      // A collection element: the collection's element kinds.
+      if let parentKind = self.kind(of: parent),
+        let elementChoices = grammar.info(parentKind).elements
+      {
+        return elementChoices.contains(base)
+      }
+      return false
+    }
+    return accepts(slot.child, base: base)
+  }
+
+  private func accepts(_ child: CompletionGrammar.Child, base: CompletionGrammar.Kind) -> Bool {
+    switch child.kind {
+    case .node(let kind):
+      return kind == base
+    case .choices(let choices):
+      return choices.contains { accepts($0, base: base) }
+    default:
+      return false
+    }
+  }
+
+  private func kind(of node: Syntax) -> CompletionGrammar.Kind? {
+    return grammar.kind(of: node.kind)
+  }
+
+  private func slots(of node: Syntax) -> [Slot]? {
+    guard let kind = kind(of: node), let layout = grammar.layout(of: kind),
+      let rawChildren = node.raw.layoutView?.children, rawChildren.count == layout.count
+    else {
+      return nil
+    }
+    var position = node.position
+    var result: [Slot] = []
+    for (child, raw) in zip(layout, rawChildren) {
+      let end = position.advanced(by: Int(raw?.byteLength ?? 0))
+      result.append(Slot(child: child, raw: raw, start: position, end: end))
+      position = end
+    }
+    return result
+  }
+}
+
+/// The conditions of the annotations that hold on a node.
+func holdingConditions(on node: Syntax) -> Set<CompletionCondition> {
+  Set(CompletionCondition.allCases.filter { $0.holds(on: node) })
+}

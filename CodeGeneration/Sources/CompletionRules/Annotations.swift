@@ -16,25 +16,24 @@
 // `Grammar` compiles them into its tables. The walk, the witnesses and the
 // oracle only query `Grammar`.
 
-import SwiftSyntax
 import SyntaxSupport
 
 /// A child of a node kind, e.g. `MemberAccessExprSyntax.declName`.
-struct SlotName: Hashable, CustomStringConvertible {
-  let kind: SyntaxNodeKind
-  let child: String
+public struct SlotName: Hashable, CustomStringConvertible {
+  public let kind: SyntaxNodeKind
+  public let child: String
 
-  init(_ kind: SyntaxNodeKind, _ child: String) {
+  public init(_ kind: SyntaxNodeKind, _ child: String) {
     self.kind = kind
     self.child = child
   }
 
-  var description: String { "\(kind.syntaxType).\(child)" }
+  public var description: String { "\(kind.syntaxType).\(child)" }
 }
 
 /// A context that changes which node kinds can start a node of their base
 /// kind. Each context has its own FIRST table.
-enum Context: Hashable, CaseIterable {
+public enum Context: Hashable, CaseIterable {
   /// Anywhere not in a more specific context.
   case general
   /// A matching pattern, e.g. after 'case'.
@@ -44,7 +43,7 @@ enum Context: Hashable, CaseIterable {
 /// A condition on a node in the tree, for annotations that depend on more than
 /// the slot, e.g. whether a member access has a base. For the starters of a
 /// slot, it's checked on the node with the slot and on the node holding it.
-enum Condition: Hashable, CaseIterable {
+public enum Condition: Hashable, CaseIterable {
   /// A member access without a base, e.g. '.foo'.
   case memberAccessWithoutBase
   /// A 'for' statement with 'case'.
@@ -52,20 +51,10 @@ enum Condition: Hashable, CaseIterable {
   /// A conditional compilation clause with '#else'.
   case elseClause
 
-  func holds(on node: Syntax) -> Bool {
-    switch self {
-    case .memberAccessWithoutBase:
-      return node.as(MemberAccessExprSyntax.self).map { $0.base == nil } ?? false
-    case .forWithCase:
-      return node.as(ForStmtSyntax.self)?.caseKeyword != nil
-    case .elseClause:
-      return node.as(IfConfigClauseSyntax.self)?.poundKeyword.tokenKind == .poundElse
-    }
-  }
 }
 
 /// Why node kinds don't start a node of their base kind.
-enum KindClass: Hashable {
+public enum KindClass: Hashable {
   /// Only exist after operator folding, which the parser never produces.
   case foldedOnly
   /// Only appear between the operands of a sequence expression, which they
@@ -82,7 +71,7 @@ enum KindClass: Hashable {
 }
 
 /// A rule about the trivia before a starter or a slot.
-enum LayoutRule {
+public enum LayoutRule {
   /// The slot of a wrapper after the wrapped node follows it without trivia,
   /// e.g. a postfix '!'.
   case noTriviaBefore(wrappers: Set<SyntaxNodeKind>)
@@ -99,14 +88,14 @@ enum LayoutRule {
 }
 
 /// How an annotation restricts the starters of a slot.
-enum Restriction {
+public enum Restriction {
   /// The starters that aren't valid.
   case excluding(Set<Starter>)
   /// The only starters that are valid.
   case only(Set<Starter>)
 }
 
-enum Annotation {
+public enum Annotation {
   /// The kinds, in order, don't start a node of their base kind, for the
   /// reason given.
   case kinds([SyntaxNodeKind], KindClass)
@@ -156,7 +145,7 @@ enum Annotation {
 }
 
 /// All annotations.
-let allAnnotations: [Annotation] =
+public let allAnnotations: [Annotation] =
   generalAnnotations + conditionalCompilationAnnotations + patternAnnotations + nameReferenceAnnotations
   + declarationAnnotations + statementAnnotations + expressionAnnotations + identifierRoleAnnotations
 

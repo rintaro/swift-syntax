@@ -30,7 +30,7 @@ import SyntaxSupport
 private let baseName = SlotName(.declReferenceExpr, "baseName")
 private let memberName = SlotName(.memberAccessExpr, "declName")
 
-let nameReferenceAnnotations: [Annotation] = [
+public let nameReferenceAnnotations: [Annotation] = [
   .restrictedStarters(
     baseName,
     heldBy: nil,

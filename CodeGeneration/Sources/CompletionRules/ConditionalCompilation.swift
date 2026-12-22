@@ -31,7 +31,7 @@
 
 import SyntaxSupport
 
-let conditionalCompilationAnnotations: [Annotation] = [
+public let conditionalCompilationAnnotations: [Annotation] = [
   .elementStarters(.ifConfigClauseList, first: [.token("#if")], later: [.token("#elseif"), .token("#else")]),
   .kinds([.postfixIfConfigExpr], .wrapperOnly),
   .restrictedStarters(SlotName(.ifConfigClause, "condition"), heldBy: nil, .only([]), when: .elseClause),

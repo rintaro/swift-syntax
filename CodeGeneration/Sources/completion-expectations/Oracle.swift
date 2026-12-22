@@ -16,6 +16,7 @@
 
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
+import CompletionRules
 import SyntaxSupport
 
 enum OracleVerdict {

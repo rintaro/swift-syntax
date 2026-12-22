@@ -25,6 +25,7 @@ if buildDynamicLibrary {
 } else {
   products = [
     .library(name: "SwiftBasicFormat", targets: ["SwiftBasicFormat"]),
+    .library(name: "SwiftCompletion", targets: ["SwiftCompletion"]),
     .library(name: "SwiftCompilerPlugin", targets: ["SwiftCompilerPlugin"]),
     .library(name: "SwiftDiagnostics", targets: ["SwiftDiagnostics"]),
     .library(name: "SwiftIDEUtils", targets: ["SwiftIDEUtils"]),
@@ -148,6 +149,18 @@ let package = Package(
     .testTarget(
       name: "SwiftDiagnosticsTest",
       dependencies: ["_SwiftSyntaxTestSupport", "SwiftDiagnostics", "SwiftParser", "SwiftParserDiagnostics"]
+    ),
+
+    // MARK: SwiftCompletion
+
+    .target(
+      name: "SwiftCompletion",
+      dependencies: ["SwiftSyntax"]
+    ),
+
+    .testTarget(
+      name: "SwiftCompletionTest",
+      dependencies: ["_SwiftSyntaxTestSupport", "SwiftCompletion", "SwiftParser", "SwiftSyntax"]
     ),
 
     // MARK: SwiftIDEUtils

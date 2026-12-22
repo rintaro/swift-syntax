@@ -16,6 +16,7 @@
 //   completion-expectations <file.swift>
 
 import Foundation
+import CompletionRules
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
 
@@ -61,6 +62,10 @@ func run() throws {
     exit(1)
   }
 
+  if arguments.count >= 3, arguments[1] == "--compare-runtime" {
+    try runCompareRuntime(files: Array(arguments.dropFirst(2)))
+    return
+  }
   if arguments.count >= 3, arguments[1] == "--check-tests" {
     try runTestExpectations(files: Array(arguments.dropFirst(2)))
     return

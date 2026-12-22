@@ -15,30 +15,8 @@
 // closure. The oracle writes them instead of a single token, so that starters
 // whose role is decided by later tokens can be checked.
 
+import CompletionRules
 import SyntaxSupport
-
-/// A spelling of a single token for `starter`.
-func tokenSpelling(of starter: Starter) -> String? {
-  switch starter {
-  case .keyword(let name):
-    return name
-  case .identifier:
-    return "x"
-  case .token(let name):
-    switch name {
-    case "binaryOperator": return "+"
-    case "prefixOperator": return "-"
-    case "postfixOperator": return nil
-    case "integerLiteral": return "1"
-    case "regexLiteralPattern": return "a"
-    case "floatLiteral": return "1.0"
-    case "dollarIdentifier": return "$0"
-    case "#", "rawStringPoundDelimiter", "regexPoundDelimiter": return "#"
-    case "'", "": return nil
-    default: return name
-    }
-  }
-}
 
 /// A spelling of the first token choice of a token child.
 private func tokenSpelling(of choice: TokenChoice, child: Child, owner: SyntaxNodeKind) -> String? {

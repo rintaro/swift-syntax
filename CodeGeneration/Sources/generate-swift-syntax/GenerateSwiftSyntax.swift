@@ -22,6 +22,7 @@ private let generatedDirName = "generated"
 
 private let swiftBasicFormatGeneratedDir = ["SwiftBasicFormat", generatedDirName]
 private let swiftideUtilsGeneratedDir = ["SwiftIDEUtils", generatedDirName]
+private let swiftCompletionGeneratedDir = ["SwiftCompletion", generatedDirName]
 private let swiftParserGeneratedDir = ["SwiftParser", generatedDirName]
 private let swiftParserDiagnosticsGeneratedDir = ["SwiftParserDiagnostics", generatedDirName]
 private let swiftSyntaxGeneratedDir = ["SwiftSyntax", generatedDirName]
@@ -95,6 +96,7 @@ struct GenerateSwiftSyntax: AsyncParsableCommand {
 
     var fileSpecs: [GeneratedFileSpec] = [
       // SwiftParser
+      GeneratedFileSpec(swiftCompletionGeneratedDir + ["CompletionGrammarTables.swift"], completionGrammarTablesFile),
       GeneratedFileSpec(swiftParserGeneratedDir + ["LanguageFeatures.swift"], languageFeaturesFile),
       GeneratedFileSpec(swiftParserGeneratedDir + ["IsLexerClassified.swift"], isLexerClassifiedFile),
       GeneratedFileSpec(swiftParserGeneratedDir + ["LayoutNodes+Parsable.swift"], layoutNodesParsableFile),

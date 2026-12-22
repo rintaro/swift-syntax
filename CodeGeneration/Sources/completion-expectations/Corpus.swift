@@ -18,6 +18,7 @@
 import Foundation
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
+import CompletionRules
 import SyntaxSupport
 
 /// A completion position in a test file.

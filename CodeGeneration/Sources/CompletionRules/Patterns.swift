@@ -28,7 +28,7 @@
 
 import SyntaxSupport
 
-let patternAnnotations: [Annotation] = [
+public let patternAnnotations: [Annotation] = [
   .kinds([.expressionPattern, .isTypePattern, .patternExpr], .onlyIn(.matchingPattern)),
   // A closure or a block in a pattern starts a context of its own.
   .contextSlots(

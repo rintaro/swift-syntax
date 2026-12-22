@@ -21,7 +21,7 @@
 
 import SyntaxSupport
 
-enum IdentifierRole: Hashable, CustomStringConvertible {
+public enum IdentifierRole: Hashable, CustomStringConvertible {
   /// Values found by unqualified lookup: locals, members of `self`, globals.
   case valueReference
   /// Members of the type of the base.
@@ -60,7 +60,7 @@ enum IdentifierRole: Hashable, CustomStringConvertible {
   /// No contribution: placeholders and free text.
   case none
 
-  var description: String {
+  public var description: String {
     switch self {
     case .valueReference: return "value reference"
     case .memberReference: return "member reference"
@@ -88,7 +88,7 @@ private func role(_ kind: SyntaxNodeKind, _ child: String, _ role: IdentifierRol
   .identifierRole(SlotName(kind, child), role, heldBy: nil)
 }
 
-let identifierRoleAnnotations: [Annotation] =
+public let identifierRoleAnnotations: [Annotation] =
   [
     // Name references, by the slot holding them.
     role(.declReferenceExpr, "baseName", .valueReference),
