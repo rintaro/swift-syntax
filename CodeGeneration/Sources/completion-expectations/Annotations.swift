@@ -84,8 +84,11 @@ enum KindClass: Hashable {
 /// A rule about the trivia before a starter or a slot.
 enum LayoutRule {
   /// The slot of a wrapper after the wrapped node follows it without trivia,
-  /// e.g. a call's '('.
+  /// e.g. a postfix '!'.
   case noTriviaBefore(wrappers: Set<SyntaxNodeKind>)
+  /// The starters of the wrappers' slot after the wrapped node don't follow a
+  /// newline, e.g. a call's '(', which starts a tuple on the next line.
+  case noNewlineBefore(wrappers: Set<SyntaxNodeKind>, starters: Set<Starter>)
   /// The starters are written only at the start of a line.
   case lineStart(Set<Starter>)
   /// The elements of the collections are separated by a newline or ';'.
@@ -173,11 +176,14 @@ private let generalAnnotations: [Annotation] = [
     .precedenceGroupNameList, .availabilityArgumentList, .declModifierList,
   ]),
 
+  // Checked with swift-parser-cli: 'value (1)', 'value [1]', 'value <Int>' and
+  // 'value { 1 }' are a call, a subscript, generic arguments and a trailing
+  // closure; after a newline, '(1)' and '[1]' are a tuple and an array, while
+  // '<Int>' and '{ 1 }' still extend 'value'. 'value !' and 'value ?.x' are
+  // operators.
+  .layout(.noTriviaBefore(wrappers: [.forceUnwrapExpr, .optionalChainingExpr, .postfixOperatorExpr])),
   .layout(
-    .noTriviaBefore(wrappers: [
-      .functionCallExpr, .subscriptCallExpr, .forceUnwrapExpr, .optionalChainingExpr, .postfixOperatorExpr,
-      .genericSpecializationExpr,
-    ])
+    .noNewlineBefore(wrappers: [.functionCallExpr, .subscriptCallExpr], starters: [.token("("), .token("[")])
   ),
   .layout(.newlineSeparated([.codeBlockItemList, .memberBlockItemList])),
 ]

@@ -95,6 +95,7 @@ final class Grammar {
   private var prerequisites: [String: String] = [:]
   private var nonEmptyKinds: Set<SyntaxNodeKind> = []
   private var noTriviaWrappers: Set<SyntaxNodeKind> = []
+  private var noNewlineStarters: [SyntaxNodeKind: Set<Starter>] = [:]
   private var lineStartStarters: Set<Starter> = []
   private var newlineSeparatedKinds: Set<SyntaxNodeKind> = []
   private var witnesses: [SyntaxNodeKind: [Starter: [String]]] = [:]
@@ -159,6 +160,10 @@ final class Grammar {
         nonEmptyKinds.formUnion(kinds)
       case .layout(.noTriviaBefore(let wrappers)):
         noTriviaWrappers.formUnion(wrappers)
+      case .layout(.noNewlineBefore(let wrappers, let starters)):
+        for wrapper in wrappers {
+          noNewlineStarters[wrapper, default: []].formUnion(starters)
+        }
       case .layout(.lineStart(let starters)):
         lineStartStarters.formUnion(starters)
       case .layout(.newlineSeparated(let kinds)):
@@ -266,7 +271,7 @@ final class Grammar {
         }
       case .nonEmpty(let kinds), .layout(.newlineSeparated(let kinds)):
         kinds.forEach(checkCollection)
-      case .layout(.noTriviaBefore), .layout(.lineStart):
+      case .layout(.noTriviaBefore), .layout(.noNewlineBefore), .layout(.lineStart):
         break
       case .witness(let kind, let starter, let witness):
         if nodes[kind] == nil {
@@ -342,6 +347,12 @@ final class Grammar {
 
   /// Whether the slot of a wrapper after the wrapped node follows it without
   /// trivia.
+  /// The starters of a wrapper's slot after the wrapped node that don't follow
+  /// a newline.
+  func startersRequiringNoNewline(wrapper kind: SyntaxNodeKind) -> Set<Starter> {
+    noNewlineStarters[kind, default: []]
+  }
+
   func requiresNoTriviaBefore(wrapper kind: SyntaxNodeKind) -> Bool {
     noTriviaWrappers.contains(kind)
   }

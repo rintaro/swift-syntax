@@ -69,6 +69,10 @@ func run() throws {
     exit(1)
   }
 
+  if arguments.count >= 3, arguments[1] == "--recall" {
+    try runRecall(files: Array(arguments.dropFirst(2)))
+    return
+  }
   if arguments.count >= 3, arguments[1] == "--corpus" {
     try runCorpus(files: Array(arguments.dropFirst(2)))
     return
@@ -76,7 +80,7 @@ func run() throws {
 
   let isOracle = arguments.count == 3 && arguments[1] == "--oracle"
   guard arguments.count == 2 || isOracle else {
-    print("usage: completion-expectations [--oracle] <file.swift> | --corpus <file.swift>... | --check-annotations")
+    print("usage: completion-expectations [--oracle] <file.swift> | --corpus <file.swift>... | --recall <file.swift>... | --check-annotations")
     exit(1)
   }
   let marked = try String(contentsOfFile: arguments.last!, encoding: .utf8)

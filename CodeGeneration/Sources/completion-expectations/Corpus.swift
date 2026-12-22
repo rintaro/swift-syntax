@@ -21,14 +21,14 @@ import SwiftParser
 import SyntaxSupport
 
 /// A completion position in a test file.
-private struct Marker {
+struct Marker {
   let name: String
   let offset: Int
 }
 
 /// Remove the '#^NAME^#' markers (with an optional '?query') from `text`, and
 /// return the source without them and the offsets of the markers in it.
-private func removeMarkers(_ text: String) -> (String, [Marker]) {
+func removeMarkers(_ text: String) -> (String, [Marker]) {
   let bytes = Array(text.utf8)
   var output: [UInt8] = []
   var markers: [Marker] = []
@@ -97,7 +97,7 @@ private func isRecoveryAffected(_ boundary: Boundary) -> Bool {
 }
 
 /// Whether `offset` is inside a comment, where completion offers nothing.
-private func isInComment(_ tree: SourceFileSyntax, offset: Int) -> Bool {
+func isInComment(_ tree: SourceFileSyntax, offset: Int) -> Bool {
   guard let token = tree.token(at: AbsolutePosition(utf8Offset: offset)) else {
     return false
   }
