@@ -19,7 +19,6 @@ let package = Package(
         .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
         .product(name: "SwiftBasicFormat", package: "swift-syntax"),
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
-        "CompletionRules",
         "SyntaxSupport",
         "Utils",
       ],

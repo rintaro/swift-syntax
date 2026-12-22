@@ -1,0 +1,68 @@
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+// Annotations for expressions and types, checked with swift-parser-cli:
+//
+// - `rethrows` is only an effect of a function declaration. In a function
+//   type, an arrow expression and a closure signature, the effect is `throws`.
+// - A closure signature starts with attributes, a capture list, parameters or
+//   `async`: `{ throws in }`, `{ -> Int in }` and `{ in }` aren't parsed as
+//   signatures.
+// - A side of a same-type requirement is a type, or as an expression, an
+//   integer literal for a value generic, possibly negated: `N == 3`,
+//   `N == -3`, but not `T == "a"`. So is a generic argument: `Vector<3, Int>`,
+//   `Foo<-1>`, not `Foo<"a">`.
+// - Generic arguments follow a name: `foo<Int>`, `self<Int>`, `a.b<Int>`,
+//   but not `foo()<Int>`, `super<Int>` or `.foo<Int>`.
+// - A tuple type followed by effects or '->' is the parameters of a function
+//   type: '(Int) async -> Int'.
+// - An attribute name is a type, but not one starting with `@`, `inout`,
+//   `repeat` or a prefix operator.
+
+@_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
+
+let expressionAnnotations: [Annotation] = [
+  .restrictedStarters(RestrictedSlot(ThrowsClauseSyntax.layout[.throwsSpecifier]), heldBy: nil, .excluding([.keyword(.`rethrows`)])),
+  .restrictedStarters(
+    RestrictedSlot(ThrowsClauseSyntax.layout[.throwsSpecifier]),
+    heldBy: FunctionEffectSpecifiersSyntax.layout[.throwsClause],
+    .excluding([])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(ClosureExprSyntax.layout[.signature]),
+    heldBy: nil,
+    .excluding([.keyword(.`throws`), .token(.arrow), .keyword(.`in`)])
+  ),
+  .wraps(.genericSpecializationExpr, only: [.declReferenceExpr, .memberAccessExpr], unless: .memberAccessWithoutBase),
+  .readAs(.tupleType, as: .functionType, after: FunctionTypeSyntax.layout[.rightParen]),
+  // The expression choice of the sides and of a generic argument.
+  .restrictedStarters(
+    RestrictedSlot(SameTypeRequirementSyntax.layout[.leftType], choice: .base(.expr)),
+    heldBy: nil,
+    .only([.token(.integerLiteral), .token(.prefixOperator)])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(SameTypeRequirementSyntax.layout[.rightType], choice: .base(.expr)),
+    heldBy: nil,
+    .only([.token(.integerLiteral), .token(.prefixOperator)])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(GenericArgumentSyntax.layout[.argument], choice: .base(.expr)),
+    heldBy: nil,
+    .only([.token(.integerLiteral), .token(.prefixOperator)])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(AttributeSyntax.layout[.attributeName]),
+    heldBy: nil,
+    .excluding([.token(.atSign), .keyword(.`inout`), .keyword(.`repeat`), .token(.prefixOperator)])
+  ),
+]

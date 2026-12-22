@@ -96,7 +96,7 @@ struct GenerateSwiftSyntax: AsyncParsableCommand {
 
     var fileSpecs: [GeneratedFileSpec] = [
       // SwiftParser
-      GeneratedFileSpec(swiftCompletionGeneratedDir + ["CompletionGrammarTables.swift"], completionGrammarTablesFile),
+      GeneratedFileSpec(swiftCompletionGeneratedDir + ["GrammarLayouts.swift"], grammarLayoutsFile),
       GeneratedFileSpec(swiftParserGeneratedDir + ["LanguageFeatures.swift"], languageFeaturesFile),
       GeneratedFileSpec(swiftParserGeneratedDir + ["IsLexerClassified.swift"], isLexerClassifiedFile),
       GeneratedFileSpec(swiftParserGeneratedDir + ["LayoutNodes+Parsable.swift"], layoutNodesParsableFile),

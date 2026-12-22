@@ -10,32 +10,116 @@
 //
 //===----------------------------------------------------------------------===//
 
-// The grammar that completion queries: the layouts of the syntax nodes, FIRST
-// and nullability per context, and the compiled annotations, generated from
-// the grammar and the annotations in CodeGeneration (see
-// `generated/CompletionGrammarTables.swift`). This file answers the queries of
-// the walk on them; the fixed point and the validation of the annotations are
-// done when generating.
+// The grammar that completion derives what can be written at a position from:
+// the grammar of the syntax nodes (`generated/GrammarLayouts.swift`), which
+// accepts more than the parser, narrowed by the annotations (`Annotations/`)
+// where they are attached. FIRST and nullability per context are computed when
+// the grammar is created, with the annotations applied while deriving them.
 
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
+// MARK: The grammar
+
+/// A base kind of syntax nodes, which `SyntaxKind` has no case for.
+public enum GrammarBase: Hashable, Sendable {
+  case decl
+  case expr
+  case pattern
+  case stmt
+  case type
+  case syntax
+  case syntaxCollection
+
+  var name: String {
+    switch self {
+    case .decl: return "DeclSyntax"
+    case .expr: return "ExprSyntax"
+    case .pattern: return "PatternSyntax"
+    case .stmt: return "StmtSyntax"
+    case .type: return "TypeSyntax"
+    case .syntax: return "Syntax"
+    case .syntaxCollection: return "SyntaxCollection"
+    }
+  }
+}
+
+/// A node kind a slot accepts: a node kind, or any node of a base kind.
+public enum GrammarNodeKind: Hashable, Sendable, CustomStringConvertible {
+  case kind(SyntaxKind)
+  case base(GrammarBase)
+
+  public var description: String {
+    switch self {
+    case .kind(let kind): return "\(kind.syntaxNodeType)"
+    case .base(let base): return base.name
+    }
+  }
+}
+
+/// A token choice of a slot.
+@_spi(RawSyntax)
+public enum GrammarToken: Hashable, Sendable {
+  case keyword(Keyword)
+  case token(RawTokenKind)
+}
+
+/// What a slot accepts.
+indirect enum GrammarChildKind: Sendable {
+  case node(GrammarNodeKind)
+  case choices([GrammarChildKind])
+  case collection(SyntaxKind, defaultsToEmpty: Bool)
+  case token([GrammarToken])
+  case unexpected
+
+  /// The node kind of a choice, which annotations identify it by.
+  var choiceKind: GrammarNodeKind? {
+    switch self {
+    case .node(let kind): return kind
+    case .collection(let kind, _): return .kind(kind)
+    default: return nil
+    }
+  }
+}
+
+/// A slot of a layout node.
+struct GrammarSlot: Sendable {
+  /// The slot, or `nil` for unexpected nodes.
+  let property: AnySyntaxProperty?
+  let kind: GrammarChildKind
+  let isOptional: Bool
+  let isExperimental: Bool
+
+  init(_ property: AnySyntaxProperty?, _ kind: GrammarChildKind, optional: Bool = false, experimental: Bool = false) {
+    self.property = property
+    self.kind = kind
+    self.isOptional = optional
+    self.isExperimental = experimental
+  }
+
+  static let unexpected = GrammarSlot(nil, .unexpected)
+
+  var isUnexpected: Bool {
+    if case .unexpected = kind { return true }
+    return false
+  }
+}
+
 /// Something that can start a node: a keyword, another token, or an
 /// identifier in a specific slot, whose role decides what completion offers.
-public enum CompletionStarter: Hashable, CustomStringConvertible, Sendable {
+@_spi(RawSyntax)
+public enum CompletionStarter: Hashable, Sendable, CustomStringConvertible {
   case keyword(Keyword)
-  /// A token by its spelling, e.g. `(`, or its kind if it has no fixed
-  /// spelling, e.g. `binaryOperator`.
-  case token(String)
-  case identifier(CompletionGrammar.Slot)
+  case token(RawTokenKind)
+  case identifier(AnySyntaxProperty)
 
   public var description: String {
     switch self {
     case .keyword(let keyword):
       return String(syntaxText: keyword.defaultText)
-    case .token(let name):
-      return name
-    case .identifier(let slot):
-      return "identifier[\(slot)]"
+    case .token(let kind):
+      return kind.defaultText.map { String(syntaxText: $0) } ?? "\(kind)"
+    case .identifier(let property):
+      return "identifier[\(CompletionGrammar.shared.describe(property))]"
     }
   }
 }
@@ -43,15 +127,21 @@ public enum CompletionStarter: Hashable, CustomStringConvertible, Sendable {
 /// A context that changes which node kinds can start a node of their base
 /// kind. Each context has its own FIRST table.
 public enum CompletionContext: Int, CaseIterable, Sendable {
+  /// Anywhere not in a more specific context.
   case general
+  /// A matching pattern, e.g. after 'case'.
   case matchingPattern
 }
 
 /// A condition on a node in the tree, for annotations that depend on more than
-/// a slot.
+/// a slot. For the starters of a slot, it's checked on the node with the slot
+/// and on the node holding it.
 public enum CompletionCondition: CaseIterable, Sendable {
+  /// A member access without a base, e.g. '.foo'.
   case memberAccessWithoutBase
+  /// A 'for' statement with 'case'.
   case forWithCase
+  /// A conditional compilation clause with '#else'.
   case elseClause
 
   func holds(on node: Syntax) -> Bool {
@@ -66,493 +156,14 @@ public enum CompletionCondition: CaseIterable, Sendable {
   }
 }
 
-/// What an identifier does in its slot, which decides what completion offers
-/// for it.
-public enum IdentifierRole: Hashable, CustomStringConvertible, Sendable {
-  case valueReference
-  case memberReference
-  case implicitMemberReference
-  case keyPathMemberReference
-  case typeReference
-  case memberTypeReference
-  case attributeName
-  case macroReference
-  case moduleReference
-  case argumentLabel
-  case trailingClosureLabel
-  case statementLabelReference
-  case precedenceGroupReference
-  case parameterReference
-  case platformName
-  case word(Set<String>)
-  case declarationName
-  case none
-
-  public var description: String {
-    switch self {
-    case .valueReference: return "value reference"
-    case .memberReference: return "member reference"
-    case .implicitMemberReference: return "implicit member reference"
-    case .keyPathMemberReference: return "key path member reference"
-    case .typeReference: return "type reference"
-    case .memberTypeReference: return "member type reference"
-    case .attributeName: return "attribute name"
-    case .macroReference: return "macro reference"
-    case .moduleReference: return "module reference"
-    case .argumentLabel: return "argument label"
-    case .trailingClosureLabel: return "trailing closure label"
-    case .statementLabelReference: return "statement label reference"
-    case .precedenceGroupReference: return "precedence group reference"
-    case .parameterReference: return "parameter reference"
-    case .platformName: return "platform name"
-    case .word(let words): return "word (\(words.sorted().joined(separator: ", ")))"
-    case .declarationName: return "declaration name"
-    case .none: return "none"
-    }
-  }
-}
-
-public final class CompletionGrammar: Sendable {
-  /// A node kind of the grammar, including the base kinds, e.g. expressions.
-  public struct Kind: Hashable, Sendable {
-    let index: Int
-    init(_ index: Int) { self.index = index }
-  }
-
-  /// A child of a node kind, by name.
-  public struct Slot: Hashable, CustomStringConvertible, Sendable {
-    public let kind: Kind
-    public let child: String
-    init(_ kind: Kind, _ child: String) {
-      self.kind = kind
-      self.child = child
-    }
-
-    public var description: String { "\(CompletionGrammar.shared.name(of: kind)).\(child)" }
-  }
-
-  indirect enum ChildKind: Sendable {
-    case node(Kind)
-    case choices([Child])
-    case collection(Kind, defaultsToEmpty: Bool)
-    /// A token, with the starter set of its choices and, if it has a single
-    /// choice, the name of that token kind, e.g. "leftParen".
-    case token(set: Int, single: String?)
-    case unexpected
-  }
-
-  struct Child: Sendable {
-    let name: String
-    let kind: ChildKind
-    let isOptional: Bool
-    let isExperimental: Bool
-
-    init(_ name: String, _ kind: ChildKind, optional: Bool = false, experimental: Bool = false) {
-      self.name = name
-      self.kind = kind
-      self.isOptional = optional
-      self.isExperimental = experimental
-    }
-
-    var isUnexpected: Bool {
-      if case .unexpected = kind { return true }
-      return false
-    }
-  }
-
-  struct KindInfo: Sendable {
-    let name: String
-    let syntaxKind: SyntaxKind?
-    let base: Kind?
-    let isBase: Bool
-    let layout: [Child]?
-    let elements: [Kind]?
-  }
-
-  struct StarterRule: Sendable {
-    let slot: Slot
-    let heldBy: Slot?
-    let excluding: Bool
-    let set: Int
-    let condition: CompletionCondition?
-    let context: CompletionContext?
-  }
-
-  struct RoleRule: Sendable {
-    let slot: Slot
-    let heldBy: Slot?
-    let role: IdentifierRole
-    let condition: CompletionCondition?
-  }
-
-  public static let shared = CompletionGrammar()
-
-  let kinds: [KindInfo]
-  private let starterSets: [Set<CompletionStarter>]
-  private let first: [[Int]]
-  private let nullable: [Set<Kind>]
-  private let kindsBySyntaxKind: [SyntaxKind: Kind]
-  private let starterRules: [Slot: [StarterRule]]
-  private let holdersWithRestrictions: Set<Slot>
-  private let roleRules: [Slot: [RoleRule]]
-  private let additionalStarters: [Slot: Set<CompletionStarter>]
-  private let elementStarterRestrictions: [Kind: (first: Int, later: Int)]
-  private let prerequisites: [String: String]
-  private let nonEmptyKinds: Set<Kind>
-  private let noTriviaWrappers: Set<Kind>
-  private let noNewlineStarters: [Kind: Int]
-  private let notAfterBlankLineSlots: Set<Slot>
-  private let lineStartStarters: Set<CompletionStarter>
-  private let newlineSeparatedKinds: Set<Kind>
-  private let contextSlots: [(context: CompletionContext, slot: Slot, condition: CompletionCondition?)]
-  private let contextBoundaries: Set<Kind>
-  let choiceRules: [(slot: Slot, enclosing: Kind, choices: [Kind: String])]
-  private let readings: [Kind: [(kind: Kind, after: String)]]
-  private let wrapperRules: [Kind: (only: Set<Kind>, unless: CompletionCondition?)]
-  private let foldedOnlyKinds: Set<Kind>
-  let sequenceContinuationKinds: [Kind]
-  let missingKinds: Set<Kind>
-  private let delimiters: [String: String]
-
-  private init() {
-    kinds = Self.generatedKinds
-    let starterSets = Self.generatedStarterSets.map { Set($0.map { Self.generatedStarters[$0] }) }
-    self.starterSets = starterSets
-    first = Self.generatedFirst
-    nullable = Self.generatedNullable.map { Set($0.map(Kind.init)) }
-    var kindsBySyntaxKind: [SyntaxKind: Kind] = [:]
-    for (index, info) in kinds.enumerated() {
-      if let syntaxKind = info.syntaxKind {
-        kindsBySyntaxKind[syntaxKind] = Kind(index)
-      }
-    }
-    self.kindsBySyntaxKind = kindsBySyntaxKind
-    starterRules = Dictionary(grouping: Self.generatedStarterRules, by: \.slot)
-    holdersWithRestrictions = Set(Self.generatedStarterRules.compactMap(\.heldBy))
-    roleRules = Dictionary(grouping: Self.generatedRoleRules, by: \.slot)
-    additionalStarters = Dictionary(
-      uniqueKeysWithValues: Self.generatedAdditionalStarters.map { ($0.0, starterSets[$0.1]) }
-    )
-    elementStarterRestrictions = Dictionary(
-      uniqueKeysWithValues: Self.generatedElementStarters.map { ($0.0, (first: $0.1, later: $0.2)) }
-    )
-    prerequisites = Dictionary(uniqueKeysWithValues: Self.generatedPrerequisites)
-    nonEmptyKinds = Set(Self.generatedNonEmptyKinds)
-    noTriviaWrappers = Set(Self.generatedNoTriviaWrappers)
-    noNewlineStarters = Dictionary(uniqueKeysWithValues: Self.generatedNoNewlineStarters)
-    notAfterBlankLineSlots = Set(Self.generatedNotAfterBlankLineSlots)
-    lineStartStarters = starterSets[Self.generatedLineStartStarters]
-    newlineSeparatedKinds = Set(Self.generatedNewlineSeparatedKinds)
-    contextSlots = Self.generatedContextSlots.map { (context: $0.0, slot: $0.1, condition: $0.2) }
-    contextBoundaries = Set(Self.generatedContextBoundaries)
-    choiceRules = Self.generatedChoiceRules.map {
-      (slot: $0.0, enclosing: $0.1, choices: Dictionary(uniqueKeysWithValues: $0.2))
-    }
-    readings = Dictionary(grouping: Self.generatedReadings, by: \.0).mapValues { $0.map { (kind: $0.1, after: $0.2) } }
-    wrapperRules = Dictionary(
-      uniqueKeysWithValues: Self.generatedWrapperRules.map { ($0.0, (only: Set($0.1), unless: $0.2)) }
-    )
-    foldedOnlyKinds = Set(Self.generatedFoldedOnlyKinds)
-    sequenceContinuationKinds = Self.generatedSequenceContinuationKinds
-    missingKinds = Set(Self.generatedMissingKinds)
-    delimiters = Dictionary(uniqueKeysWithValues: Self.generatedDelimiters)
-  }
-
-  // MARK: Kinds
-
-  func kind(of syntaxKind: SyntaxKind) -> Kind? {
-    kindsBySyntaxKind[syntaxKind]
-  }
-
-  public func name(of kind: Kind) -> String {
-    kinds[kind.index].name
-  }
-
-  func info(_ kind: Kind) -> KindInfo {
-    kinds[kind.index]
-  }
-
-  func layout(of kind: Kind) -> [Child]? {
-    kinds[kind.index].layout
-  }
-
-  func isCollection(_ kind: Kind) -> Bool {
-    kinds[kind.index].elements != nil
-  }
-
-  func base(of kind: Kind) -> Kind? {
-    kinds[kind.index].base
-  }
-
-  // MARK: Queries
-
-  func first(of kind: Kind, in context: CompletionContext) -> Set<CompletionStarter> {
-    starterSets[first[context.rawValue][kind.index]]
-  }
-
-  /// The starters of an element of a collection at the position.
-  func elementStarters(of kind: Kind, at position: ElementPosition, in context: CompletionContext) -> Set<
-    CompletionStarter
-  > {
-    guard let elements = kinds[kind.index].elements else {
-      return []
-    }
-    let starters = elements.reduce(into: Set<CompletionStarter>()) { $0.formUnion(first(of: $1, in: context)) }
-    guard let restriction = elementStarterRestrictions[kind] else {
-      return starters
-    }
-    return starters.intersection(starterSets[position == .first ? restriction.first : restriction.later])
-  }
-
-  func isNonEmpty(_ kind: Kind) -> Bool { nonEmptyKinds.contains(kind) }
-  func requiresNoTriviaBefore(wrapper kind: Kind) -> Bool { noTriviaWrappers.contains(kind) }
-  func requiresLineStart(_ starter: CompletionStarter) -> Bool { lineStartStarters.contains(starter) }
-  func isNewlineSeparated(_ kind: Kind) -> Bool { newlineSeparatedKinds.contains(kind) }
-  func isContextBoundary(_ kind: Kind) -> Bool { contextBoundaries.contains(kind) }
-
-  func startersRequiringNoNewline(wrapper kind: Kind) -> Set<CompletionStarter> {
-    noNewlineStarters[kind].map { starterSets[$0] } ?? []
-  }
-
-  func context(startedBy slot: Slot, conditions: Set<CompletionCondition>) -> CompletionContext? {
-    contextSlots.first { $0.slot == slot && ($0.condition.map { conditions.contains($0) } ?? true) }?.context
-  }
-
-  func readings(of kind: Kind) -> [(kind: Kind, children: [Child])] {
-    readings[kind, default: []].compactMap { reading in
-      guard let children = layout(of: reading.kind)?.filter({ !$0.isUnexpected }),
-        let index = children.firstIndex(where: { $0.name == reading.after })
-      else {
-        return nil
-      }
-      return (reading.kind, Array(children[(index + 1)...]))
-    }
-  }
-
-  /// The role of an identifier starter at a site: the role for the slot
-  /// holding the node if it has its own, and otherwise the one for any slot.
-  func role(of starter: CompletionStarter, at site: Site?) -> IdentifierRole? {
-    guard case .identifier(let slot) = starter, let rules = roleRules[slot] else {
-      return nil
-    }
-    let specific = rules.filter { $0.heldBy != nil && $0.heldBy == site?.heldBy }
-    let applicable = specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific
-    return applicable.first { rule in rule.condition.map { site?.conditions.contains($0) ?? false } ?? false }?.role
-      ?? applicable.first { $0.condition == nil }?.role
-  }
-
-  // MARK: Starters of slots
-
-  /// The starters of a sequence of children of `owner`, and whether all of them
-  /// can be absent.
-  func startersOfSequence(
-    _ children: [Child],
-    owner: Kind,
-    in context: CompletionContext,
-    at site: Site
-  ) -> (Set<CompletionStarter>, Bool) {
-    var result = Set<CompletionStarter>()
-    var index = 0
-    while index < children.count {
-      let child = children[index]
-      if child.isExperimental || child.isUnexpected {
-        index += 1
-        continue
-      }
-      // An optional opening delimiter: the children up to its closing
-      // delimiter can't be present without it.
-      if child.isOptional, let open = singleToken(of: child), let close = delimiters[open],
-        let closeIndex = children[(index + 1)...].firstIndex(where: { $0.isOptional && singleToken(of: $0) == close })
-      {
-        result.formUnion(starters(of: child, owner: owner, in: context, at: site))
-        index = closeIndex + 1
-        continue
-      }
-      // A child that can't be present without an earlier child, which is
-      // absent here.
-      if let prerequisite = prerequisites[child.name], children[..<index].contains(where: { $0.name == prerequisite }) {
-        index += 1
-        continue
-      }
-      result.formUnion(starters(of: child, owner: owner, in: context, at: site))
-      if !child.isOptional && !isNullable(child, in: context) {
-        return (result, false)
-      }
-      index += 1
-    }
-    return (result, true)
-  }
-
-  private func singleToken(of child: Child) -> String? {
-    if case .token(_, let single) = child.kind {
-      return single
-    }
-    return nil
-  }
-
-  /// The starters of a child of `owner`, where `owner` is at `site`.
-  func starters(
-    of child: Child,
-    owner: Kind,
-    in context: CompletionContext,
-    at site: Site
-  ) -> Set<CompletionStarter> {
-    let slot = Slot(owner, child.name)
-    if site.isAfterBlankLine && notAfterBlankLineSlots.contains(slot) {
-      return []
-    }
-    let starters: Set<CompletionStarter>
-    switch child.kind {
-    case .node(let kind):
-      if holdersWithRestrictions.contains(slot) {
-        starters = startersOfNode(kind, heldBy: slot, in: context)
-      } else {
-        starters = first(of: kind, in: context).union(additionalStarters[slot] ?? [])
-      }
-    case .choices(let choices):
-      let selected = site.selectedChoices[slot].map { name in choices.filter { $0.name == name } } ?? choices
-      starters = selected.reduce(into: Set<CompletionStarter>()) {
-        $0.formUnion(self.starters(of: $1, owner: owner, in: context, at: site))
-      }
-    case .collection(let kind, _):
-      if holdersWithRestrictions.contains(slot), let elements = kinds[kind.index].elements {
-        starters = elements.reduce(into: Set<CompletionStarter>()) {
-          $0.formUnion(startersOfNode($1, heldBy: slot, in: context))
-        }
-      } else {
-        starters = first(of: kind, in: context)
-      }
-    case .token(let set, _):
-      starters = starterSets[set]
-    case .unexpected:
-      starters = []
-    }
-    return restricted(starters, in: slot, in: context, at: site)
-  }
-
-  private func startersOfNode(_ kind: Kind, heldBy slot: Slot, in context: CompletionContext) -> Set<
-    CompletionStarter
-  > {
-    guard let layout = layout(of: kind) else {
-      return first(of: kind, in: context)
-    }
-    return startersOfSequence(layout, owner: kind, in: context, at: Site(heldBy: slot, conditions: [])).0
-  }
-
-  private func restricted(
-    _ starters: Set<CompletionStarter>,
-    in slot: Slot,
-    in context: CompletionContext,
-    at site: Site
-  ) -> Set<CompletionStarter> {
-    guard site.appliesRestrictions, let rules = starterRules[slot] else {
-      return starters
-    }
-    let specific = rules.filter { $0.heldBy != nil && $0.heldBy == site.heldBy }
-    let applicable = (specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific).filter { rule in
-      (rule.condition.map { site.conditions.contains($0) } ?? true) && (rule.context.map { $0 == context } ?? true)
-    }
-    var result = starters
-    for rule in applicable {
-      if rule.excluding {
-        result.subtract(starterSets[rule.set])
-      } else {
-        result.formIntersection(starterSets[rule.set])
-      }
-    }
-    return result
-  }
-
-  func isNullable(_ child: Child, in context: CompletionContext) -> Bool {
-    switch child.kind {
-    case .node(let kind):
-      return nullable[context.rawValue].contains(kind)
-    case .choices(let choices):
-      return choices.contains { isNullable($0, in: context) }
-    case .collection(_, let defaultsToEmpty):
-      return defaultsToEmpty
-    case .token, .unexpected:
-      return false
-    }
-  }
-
-  // MARK: Wrappers
-
-  /// A node kind that can wrap a node as its first child, with the starters of
-  /// its slot after the wrapped node.
-  struct Wrapper {
-    let kind: Kind
-    let starters: Set<CompletionStarter>
-    /// The wrapper's children after the wrapped node. Empty for a sequence
-    /// expression, which continues with an operator.
-    let children: [Child]
-  }
-
-  /// The wrappers of a node of `kind`: nodes of the same base kind whose first
-  /// child accepts `kind`, except those that don't wrap it, given the
-  /// conditions that hold on it.
-  func wrappers(
-    of kind: Kind,
-    in context: CompletionContext,
-    conditions: Set<CompletionCondition>,
-    isAfterBlankLine: Bool
-  ) -> [Wrapper] {
-    guard let base = base(of: kind), info(base).isBase, info(base).name != "Syntax" else {
-      return []
-    }
-    var result: [Wrapper] = []
-    for (index, node) in kinds.enumerated() where node.base == base && !foldedOnlyKinds.contains(Kind(index)) {
-      let wrapperKind = Kind(index)
-      guard let children = node.layout?.filter({ !$0.isUnexpected }), let firstChild = children.first,
-        accepts(firstChild, kind: kind, base: base)
-      else {
-        continue
-      }
-      if let rule = wrapperRules[wrapperKind],
-        !rule.only.contains(kind) || rule.unless.map({ conditions.contains($0) }) ?? false
-      {
-        continue
-      }
-      let rest = Array(children.dropFirst())
-      var site = Site.anywhere
-      site.isAfterBlankLine = isAfterBlankLine
-      let (starters, _) = startersOfSequence(rest, owner: wrapperKind, in: context, at: site)
-      if !starters.isEmpty {
-        result.append(Wrapper(kind: wrapperKind, starters: starters, children: rest))
-      }
-    }
-    if info(base).name == "ExprSyntax" {
-      // A sequence expression continues an expression with an operator.
-      let starters = sequenceContinuationKinds.reduce(into: Set<CompletionStarter>()) {
-        $0.formUnion(first(of: $1, in: context))
-      }
-      if let sequence = self.kind(of: .sequenceExpr) {
-        result.append(Wrapper(kind: sequence, starters: starters, children: []))
-      }
-    }
-    return result.sorted { name(of: $0.kind) < name(of: $1.kind) }
-  }
-
-  private func accepts(_ child: Child, kind: Kind, base: Kind) -> Bool {
-    switch child.kind {
-    case .node(let childKind):
-      return childKind == kind || childKind == base
-    case .choices(let choices):
-      return choices.contains { accepts($0, kind: kind, base: base) }
-    default:
-      return false
-    }
-  }
-}
-
 /// Where the starters of a slot are asked for: the slot holding the node with
 /// the slot, and the conditions that hold on the node and the node holding it.
 struct Site {
-  let heldBy: CompletionGrammar.Slot?
+  let heldBy: AnySyntaxProperty?
   let conditions: Set<CompletionCondition>
   /// The choices of slots with node choices that the node's enclosing nodes
   /// decide.
-  var selectedChoices: [CompletionGrammar.Slot: String] = [:]
+  var selectedChoices: [AnySyntaxProperty: GrammarNodeKind] = [:]
   /// Whether the restrictions of starters apply.
   var appliesRestrictions = true
   /// Whether a blank line is between the node and the position.
@@ -566,4 +177,458 @@ struct Site {
 enum ElementPosition {
   case first
   case later
+}
+
+// MARK: CompletionGrammar
+
+public final class CompletionGrammar: @unchecked Sendable {
+  public static let shared = CompletionGrammar()
+
+  /// The annotations, compiled.
+  let rules: CompiledAnnotations
+  private let layouts: [SyntaxKind: [GrammarSlot]]
+  private let elements: [SyntaxKind: [GrammarNodeKind]]
+  private let bases: [SyntaxKind: GrammarBase]
+  /// The kind and layout index of each slot, for describing it.
+  private let slotPositions: [AnySyntaxProperty: (kind: SyntaxKind, index: Int)]
+  /// The kinds of the grammar, in a stable order.
+  let kinds: [SyntaxKind]
+
+  private struct Table {
+    var concreteKinds: [GrammarBase: [SyntaxKind]] = [:]
+    var first: [GrammarNodeKind: Set<CompletionStarter>] = [:]
+    var nullable: Set<SyntaxKind> = []
+  }
+  private var tables: [CompletionContext: Table] = [:]
+
+  init(annotations: [Annotation] = allAnnotations) {
+    kinds = Self.generatedKinds
+    var layouts: [SyntaxKind: [GrammarSlot]] = [:]
+    var elements: [SyntaxKind: [GrammarNodeKind]] = [:]
+    var bases: [SyntaxKind: GrammarBase] = [:]
+    var slotPositions: [AnySyntaxProperty: (kind: SyntaxKind, index: Int)] = [:]
+    for kind in kinds {
+      if let layout = Self.generatedLayout(of: kind) {
+        layouts[kind] = layout
+        for (index, slot) in layout.enumerated() {
+          if let property = slot.property {
+            slotPositions[property] = (kind, index)
+          }
+        }
+      }
+      elements[kind] = Self.generatedElements(of: kind)
+      bases[kind] = Self.generatedBase(of: kind)
+    }
+    self.layouts = layouts
+    self.elements = elements
+    self.bases = bases
+    self.slotPositions = slotPositions
+    self.rules = CompiledAnnotations(annotations)
+    for context in CompletionContext.allCases {
+      tables[context] = computeTable(in: context)
+    }
+  }
+
+  // MARK: Kinds and slots
+
+  /// Whether the kind is a node kind of the grammar.
+  func contains(_ kind: SyntaxKind) -> Bool {
+    layouts[kind] != nil || elements[kind] != nil
+  }
+
+  func layout(of kind: SyntaxKind) -> [GrammarSlot]? {
+    layouts[kind]
+  }
+
+  func elements(of kind: SyntaxKind) -> [GrammarNodeKind]? {
+    elements[kind]
+  }
+
+  func isCollection(_ kind: SyntaxKind) -> Bool {
+    elements[kind] != nil
+  }
+
+  func base(of kind: SyntaxKind) -> GrammarBase? {
+    bases[kind]
+  }
+
+  /// A description of a slot, by its node kind and its position in the
+  /// layout, e.g. `MemberAccessExprSyntax[5]`.
+  public func describe(_ property: AnySyntaxProperty) -> String {
+    guard let position = slotPositions[property] else {
+      return "\(property)"
+    }
+    return "\(position.kind.syntaxNodeType)[\(position.index)]"
+  }
+
+  /// The kind and the layout index of a slot.
+  func position(of property: AnySyntaxProperty) -> (kind: SyntaxKind, index: Int)? {
+    slotPositions[property]
+  }
+
+  // MARK: FIRST
+
+  func first(of kind: GrammarNodeKind, in context: CompletionContext) -> Set<CompletionStarter> {
+    tables[context]!.first[kind, default: []]
+  }
+
+  func first(of kind: SyntaxKind, in context: CompletionContext) -> Set<CompletionStarter> {
+    first(of: .kind(kind), in: context)
+  }
+
+  func concreteKinds(of base: GrammarBase, in context: CompletionContext) -> [SyntaxKind] {
+    tables[context]!.concreteKinds[base, default: []]
+  }
+
+  private func computeTable(in context: CompletionContext) -> Table {
+    var table = Table()
+    for kind in kinds {
+      if let base = bases[kind], startsBase(kind, in: context) {
+        table.concreteKinds[base, default: []].append(kind)
+      }
+    }
+    tables[context] = table
+    var changed = true
+    while changed {
+      changed = false
+      for kind in kinds {
+        let (newFirst, newNullable) = computeFirst(of: kind, in: context)
+        if newFirst != tables[context]!.first[.kind(kind), default: []] {
+          tables[context]!.first[.kind(kind)] = newFirst
+          changed = true
+        }
+        if newNullable, !tables[context]!.nullable.contains(kind) {
+          tables[context]!.nullable.insert(kind)
+          changed = true
+        }
+      }
+      for (base, kinds) in tables[context]!.concreteKinds {
+        let newFirst = kinds.reduce(into: Set<CompletionStarter>()) { $0.formUnion(first(of: $1, in: context)) }
+        if newFirst != tables[context]!.first[.base(base), default: []] {
+          tables[context]!.first[.base(base)] = newFirst
+          changed = true
+        }
+      }
+    }
+    return tables[context]!
+  }
+
+  /// Whether nodes of the kind start a node of their base kind in the context.
+  private func startsBase(_ kind: SyntaxKind, in context: CompletionContext) -> Bool {
+    // Underscored kinds are internal to a specific construct, e.g. the
+    // version of 'canImport'.
+    if "\(kind)".hasPrefix("_") {
+      return false
+    }
+    switch rules.kindClasses[kind] {
+    case nil:
+      return true
+    case .onlyIn(let only):
+      return only == context
+    case .foldedOnly, .sequenceOnly, .recoveryOnly, .contextOnly, .wrapperOnly:
+      return false
+    }
+  }
+
+  private func computeFirst(of kind: SyntaxKind, in context: CompletionContext) -> (Set<CompletionStarter>, Bool) {
+    if isCollection(kind) {
+      // Whether the collection can be empty depends on the slot that holds it
+      // (see `isNullable`).
+      return (elementStarters(of: kind, at: .first, in: context), false)
+    }
+    guard let layout = layouts[kind] else {
+      return ([], false)
+    }
+    return startersOfSequence(layout, owner: kind, in: context, at: .anywhere)
+  }
+
+  // MARK: Starters of slots
+
+  /// The starters of an element of a collection at the position.
+  func elementStarters(
+    of kind: SyntaxKind,
+    at position: ElementPosition,
+    in context: CompletionContext
+  ) -> Set<CompletionStarter> {
+    guard let elements = elements[kind] else {
+      return []
+    }
+    let starters = elements.reduce(into: Set<CompletionStarter>()) { $0.formUnion(first(of: $1, in: context)) }
+    guard let restriction = rules.elementStarters[kind] else {
+      return starters
+    }
+    return starters.intersection(position == .first ? restriction.first : restriction.later)
+  }
+
+  /// The starters of a sequence of slots of `owner`, and whether all of them
+  /// can be absent.
+  func startersOfSequence(
+    _ slots: [GrammarSlot],
+    owner: SyntaxKind,
+    in context: CompletionContext,
+    at site: Site
+  ) -> (Set<CompletionStarter>, Bool) {
+    var result = Set<CompletionStarter>()
+    var index = 0
+    while index < slots.count {
+      let slot = slots[index]
+      if slot.isExperimental || slot.isUnexpected {
+        index += 1
+        continue
+      }
+      // An optional opening delimiter: the slots up to its closing delimiter
+      // can't be present without it.
+      if slot.isOptional, let open = singleToken(of: slot), let close = Self.delimiters[open],
+        let closeIndex = slots[(index + 1)...].firstIndex(where: { $0.isOptional && singleToken(of: $0) == close })
+      {
+        result.formUnion(starters(of: slot, owner: owner, in: context, at: site))
+        index = closeIndex + 1
+        continue
+      }
+      // A slot that can't be present without an earlier slot, which is absent
+      // here.
+      if let property = slot.property, let prerequisite = rules.prerequisites[property],
+        slots[..<index].contains(where: { $0.property == prerequisite })
+      {
+        index += 1
+        continue
+      }
+      result.formUnion(starters(of: slot, owner: owner, in: context, at: site))
+      if !slot.isOptional && !isNullable(slot.kind, in: context) {
+        return (result, false)
+      }
+      index += 1
+    }
+    return (result, true)
+  }
+
+  /// Matching delimiters. An optional opening delimiter with a matching
+  /// optional closing delimiter later in the layout encloses the slots between
+  /// them, which can't be present without the delimiters.
+  private static let delimiters: [RawTokenKind: RawTokenKind] = [
+    .leftParen: .rightParen, .leftSquare: .rightSquare, .leftAngle: .rightAngle, .leftBrace: .rightBrace,
+  ]
+
+  private func singleToken(of slot: GrammarSlot) -> RawTokenKind? {
+    if case .token(let choices) = slot.kind, choices.count == 1, case .token(let token) = choices[0] {
+      return token
+    }
+    return nil
+  }
+
+  /// The starters of a slot of `owner`, where `owner` is at `site`.
+  func starters(
+    of slot: GrammarSlot,
+    owner: SyntaxKind,
+    in context: CompletionContext,
+    at site: Site
+  ) -> Set<CompletionStarter> {
+    guard let property = slot.property else {
+      return []
+    }
+    if site.isAfterBlankLine && rules.notAfterBlankLineSlots.contains(property) {
+      return []
+    }
+    return starters(of: slot.kind, property: property, choice: nil, in: context, at: site)
+  }
+
+  private func starters(
+    of kind: GrammarChildKind,
+    property: AnySyntaxProperty,
+    choice: GrammarNodeKind?,
+    in context: CompletionContext,
+    at site: Site
+  ) -> Set<CompletionStarter> {
+    let starters: Set<CompletionStarter>
+    switch kind {
+    case .node(let nodeKind):
+      if choice == nil, rules.holdersWithRestrictions.contains(property), case .kind(let held) = nodeKind {
+        // A node with restrictions of its own in this slot.
+        starters = startersOfNode(held, heldBy: property, in: context)
+      } else {
+        let additional = choice == nil ? rules.additionalStarters[property] ?? [] : []
+        starters = first(of: nodeKind, in: context).union(additional)
+      }
+    case .choices(let choices):
+      let selected =
+        site.selectedChoices[property].map { selected in choices.filter { $0.choiceKind == selected } } ?? choices
+      starters = selected.reduce(into: Set<CompletionStarter>()) {
+        $0.formUnion(self.starters(of: $1, property: property, choice: $1.choiceKind, in: context, at: site))
+      }
+    case .collection(let collectionKind, _):
+      if choice == nil, rules.holdersWithRestrictions.contains(property), let elements = elements[collectionKind] {
+        // Elements with restrictions of their own in this slot.
+        starters = elements.reduce(into: Set<CompletionStarter>()) { result, element in
+          if case .kind(let held) = element {
+            result.formUnion(startersOfNode(held, heldBy: property, in: context))
+          } else {
+            result.formUnion(first(of: element, in: context))
+          }
+        }
+      } else {
+        starters = first(of: collectionKind, in: context)
+      }
+    case .token(let choices):
+      starters = Set(
+        choices.map { choice -> CompletionStarter in
+          switch choice {
+          case .keyword(let keyword): return .keyword(keyword)
+          case .token(.identifier): return .identifier(property)
+          case .token(let token): return .token(token)
+          }
+        }
+      )
+    case .unexpected:
+      starters = []
+    }
+    return restricted(starters, in: RestrictedSlot(property, choice: choice), in: context, at: site)
+  }
+
+  /// The starters of a node of `kind` held by `property`.
+  private func startersOfNode(
+    _ kind: SyntaxKind,
+    heldBy property: AnySyntaxProperty,
+    in context: CompletionContext
+  ) -> Set<CompletionStarter> {
+    guard let layout = layouts[kind] else {
+      return first(of: kind, in: context)
+    }
+    return startersOfSequence(layout, owner: kind, in: context, at: Site(heldBy: property, conditions: [])).0
+  }
+
+  /// `starters` of a slot with the restrictions at a site: those for the slot
+  /// holding the node if it has its own, and otherwise those for any slot.
+  private func restricted(
+    _ starters: Set<CompletionStarter>,
+    in slot: RestrictedSlot,
+    in context: CompletionContext,
+    at site: Site
+  ) -> Set<CompletionStarter> {
+    guard site.appliesRestrictions, let rules = rules.starterRules[slot] else {
+      return starters
+    }
+    let specific = rules.filter { $0.heldBy != nil && $0.heldBy == site.heldBy }
+    let applicable = (specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific).filter { rule in
+      (rule.condition.map { site.conditions.contains($0) } ?? true) && (rule.context.map { $0 == context } ?? true)
+    }
+    var result = starters
+    for rule in applicable {
+      switch rule.restriction {
+      case .excluding(let excluded): result.subtract(excluded)
+      case .only(let allowed): result.formIntersection(allowed)
+      }
+    }
+    return result
+  }
+
+  func isNullable(_ kind: GrammarChildKind, in context: CompletionContext) -> Bool {
+    switch kind {
+    case .node(.kind(let nodeKind)):
+      return tables[context]!.nullable.contains(nodeKind)
+    case .node(.base):
+      return false
+    case .choices(let choices):
+      return choices.contains { isNullable($0, in: context) }
+    case .collection(_, let defaultsToEmpty):
+      return defaultsToEmpty
+    case .token, .unexpected:
+      return false
+    }
+  }
+
+  // MARK: Wrappers
+
+  /// A node kind that can wrap a node as its first child, with the starters of
+  /// its slots after the wrapped node.
+  struct Wrapper {
+    let kind: SyntaxKind
+    let starters: Set<CompletionStarter>
+    /// The wrapper's slots after the wrapped node. Empty for a sequence
+    /// expression, which continues with an operator.
+    let slots: [GrammarSlot]
+  }
+
+  /// The wrappers of a node of `kind`: nodes of the same base kind whose first
+  /// slot accepts `kind`, except those that don't wrap it, given the
+  /// conditions that hold on it.
+  func wrappers(
+    of kind: SyntaxKind,
+    in context: CompletionContext,
+    conditions: Set<CompletionCondition>,
+    isAfterBlankLine: Bool
+  ) -> [Wrapper] {
+    guard let base = bases[kind], base != .syntax else {
+      return []
+    }
+    var result: [Wrapper] = []
+    for wrapperKind in kinds where bases[wrapperKind] == base && rules.kindClasses[wrapperKind] != .foldedOnly {
+      guard let slots = layouts[wrapperKind]?.filter({ !$0.isUnexpected }), let firstSlot = slots.first,
+        accepts(firstSlot.kind, kind: kind, base: base)
+      else {
+        continue
+      }
+      if let rule = rules.wrapperRules[wrapperKind],
+        !rule.only.contains(kind) || rule.unless.map({ conditions.contains($0) }) ?? false
+      {
+        continue
+      }
+      let rest = Array(slots.dropFirst())
+      var site = Site.anywhere
+      site.isAfterBlankLine = isAfterBlankLine
+      let (starters, _) = startersOfSequence(rest, owner: wrapperKind, in: context, at: site)
+      if !starters.isEmpty {
+        result.append(Wrapper(kind: wrapperKind, starters: starters, slots: rest))
+      }
+    }
+    if base == .expr {
+      // A sequence expression continues an expression with an operator.
+      let starters = rules.sequenceContinuationKinds.reduce(into: Set<CompletionStarter>()) {
+        $0.formUnion(first(of: $1, in: context))
+      }
+      result.append(Wrapper(kind: .sequenceExpr, starters: starters, slots: []))
+    }
+    return result.sorted { "\($0.kind)" < "\($1.kind)" }
+  }
+
+  private func accepts(_ slotKind: GrammarChildKind, kind: SyntaxKind, base: GrammarBase) -> Bool {
+    switch slotKind {
+    case .node(let accepted):
+      return accepted == .kind(kind) || accepted == .base(base)
+    case .choices(let choices):
+      return choices.contains { accepts($0, kind: kind, base: base) }
+    default:
+      return false
+    }
+  }
+
+  // MARK: Other queries
+
+  /// The kinds a node of `kind` can be read as when more text follows, with
+  /// their slots after the node's tokens.
+  func readings(of kind: SyntaxKind) -> [(kind: SyntaxKind, slots: [GrammarSlot])] {
+    rules.readings[kind, default: []].compactMap { reading in
+      guard let slots = layouts[reading.kind]?.filter({ !$0.isUnexpected }),
+        let index = slots.firstIndex(where: { $0.property == reading.after })
+      else {
+        return nil
+      }
+      return (reading.kind, Array(slots[(index + 1)...]))
+    }
+  }
+
+  /// The role of an identifier starter at a site: the role for the slot
+  /// holding the node if it has its own, and otherwise the one for any slot.
+  func role(of starter: CompletionStarter, at site: Site?) -> IdentifierRole? {
+    guard case .identifier(let property) = starter, let rules = rules.roleRules[property] else {
+      return nil
+    }
+    let specific = rules.filter { $0.heldBy != nil && $0.heldBy == site?.heldBy }
+    let applicable = specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific
+    return applicable.first { rule in rule.condition.map { site?.conditions.contains($0) ?? false } ?? false }?.role
+      ?? applicable.first { $0.condition == nil }?.role
+  }
+
+  func context(startedBy property: AnySyntaxProperty, conditions: Set<CompletionCondition>) -> CompletionContext? {
+    rules.contextSlots.first { $0.slot == property && ($0.condition.map { conditions.contains($0) } ?? true) }?.context
+  }
 }

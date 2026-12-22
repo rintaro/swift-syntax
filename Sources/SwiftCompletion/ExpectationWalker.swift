@@ -29,11 +29,11 @@ public struct Expectation {
   public let kind: Kind
   /// Where the expectation comes from, e.g. 'FunctionCallExprSyntax.additionalTrailingClosures'.
   public let source: String
-  public let starters: Set<CompletionStarter>
+  @_spi(RawSyntax) public let starters: Set<CompletionStarter>
   /// The node a starter written at the position becomes part of: the node with
   /// the open slot, the collection, the wrapper, or the parent of the missing
   /// node.
-  public let nodeKind: CompletionGrammar.Kind
+  public let nodeKind: SyntaxKind
   /// Where that node starts. A wrapper starts where the node it wraps starts.
   public let nodeStart: AbsolutePosition
   /// What a starter begins, for completing it into a witness.
@@ -61,9 +61,9 @@ extension Expectation {
 /// What a starter of an expectation begins.
 enum WitnessSource {
   /// The sequence of children of `owner`.
-  case children([CompletionGrammar.Child], owner: CompletionGrammar.Kind)
+  case children([GrammarSlot], owner: SyntaxKind)
   /// A node of the kind.
-  case kind(CompletionGrammar.Kind)
+  case kind(GrammarNodeKind)
   /// An operator continuing a sequence expression.
   case sequenceContinuation
 }
@@ -112,7 +112,7 @@ public struct Boundary {
 
 /// A child slot of a node in the tree, with the grammar child it corresponds to.
 private struct Slot {
-  let child: CompletionGrammar.Child
+  let child: GrammarSlot
   let raw: RawSyntax?
   let start: AbsolutePosition
   let end: AbsolutePosition
@@ -204,12 +204,8 @@ public final class ExpectationWalker {
   /// node is the node with the expectation's slots, or a node one of those
   /// slots holds, e.g. the name reference in the member name slot of a member
   /// access.
-  public func role(of starter: CompletionStarter, in expectation: Expectation) -> IdentifierRole? {
-    guard case .identifier(let slot) = starter else {
-      return nil
-    }
-    let owner = slot.kind
-    guard true else {
+  @_spi(RawSyntax) public func role(of starter: CompletionStarter, in expectation: Expectation) -> IdentifierRole? {
+    guard case .identifier(let property) = starter, let owner = grammar.position(of: property)?.kind else {
       return nil
     }
     guard let site = expectation.site, case .children(let children, let slotsOwner) = expectation.witnessSource else {
@@ -218,47 +214,47 @@ public final class ExpectationWalker {
     if owner == slotsOwner {
       return grammar.role(of: starter, at: site)
     }
-    func holds(_ child: CompletionGrammar.Child) -> Bool {
-      switch child.kind {
+    func holds(_ kind: GrammarChildKind) -> Bool {
+      switch kind {
       // A node of the identifier's kind, or of its base kind, e.g. the type of
       // an attribute name.
-      case .node(let kind): return kind == owner || kind == grammar.base(of: owner)
+      case .node(let nodeKind): return nodeKind == .kind(owner) || grammar.base(of: owner).map { nodeKind == .base($0) } ?? false
       case .choices(let choices): return choices.contains(where: holds)
       default: return false
       }
     }
-    if let holder = children.first(where: holds) {
-      let holderSite = Site(heldBy: CompletionGrammar.Slot(slotsOwner, holder.name), conditions: site.conditions)
+    if let holder = children.first(where: { holds($0.kind) }), let property = holder.property {
+      let holderSite = Site(heldBy: property, conditions: site.conditions)
       return grammar.role(of: starter, at: holderSite)
     }
     // A node further down, e.g. the name reference of the property component
     // that the component slot of a key path component holds.
-    if let holder = holderSlot(of: owner, in: children, owner: slotsOwner, depth: 3) {
+    if let holder = holderSlot(of: owner, in: children, depth: 3) {
       return grammar.role(of: starter, at: Site(heldBy: holder, conditions: []))
     }
     return grammar.role(of: starter, at: nil)
   }
 
-  /// The slot holding a node of `kind` in the nodes that `children` hold, at
-  /// most `depth` levels down.
-  private func holderSlot(of kind: CompletionGrammar.Kind, in children: [CompletionGrammar.Child], owner: CompletionGrammar.Kind, depth: Int) -> CompletionGrammar.Slot? {
+  /// The slot holding a node of `kind` in the nodes that `slots` hold, at most
+  /// `depth` levels down.
+  private func holderSlot(of kind: SyntaxKind, in slots: [GrammarSlot], depth: Int) -> AnySyntaxProperty? {
     guard depth > 0 else {
       return nil
     }
-    func kinds(of child: CompletionGrammar.Child) -> [CompletionGrammar.Kind] {
-      switch child.kind {
-      case .node(let kind): return [kind]
+    func kinds(of slotKind: GrammarChildKind) -> [SyntaxKind] {
+      switch slotKind {
+      case .node(.kind(let kind)): return [kind]
       case .choices(let choices): return choices.flatMap(kinds)
       default: return []
       }
     }
-    for child in children {
-      for childKind in kinds(of: child) {
+    for slot in slots {
+      for childKind in kinds(of: slot.kind) {
         if childKind == kind {
-          return CompletionGrammar.Slot(owner, child.name)
+          return slot.property
         }
         if let layout = grammar.layout(of: childKind),
-          let found = holderSlot(of: kind, in: layout.filter { !$0.isUnexpected }, owner: childKind, depth: depth - 1)
+          let found = holderSlot(of: kind, in: layout.filter { !$0.isUnexpected }, depth: depth - 1)
         {
           return found
         }
@@ -287,7 +283,7 @@ public final class ExpectationWalker {
       )
     }
     let slot = slots(of: holder)?.first(where: { $0.raw?.id == held.raw.id })
-    let heldBy = slot.flatMap { slot in kind(of: holder).map { CompletionGrammar.Slot($0, slot.child.name) } }
+    let heldBy = slot?.child.property
     return Site(
       heldBy: heldBy,
       conditions: conditions.union(holdingConditions(on: holder)),
@@ -298,12 +294,12 @@ public final class ExpectationWalker {
 
   /// The choices of the slots of `node` that its enclosing nodes decide, e.g.
   /// the content of a conditional compilation clause in a member block.
-  private func selectedChoices(of node: Syntax) -> [CompletionGrammar.Slot: String] {
+  private func selectedChoices(of node: Syntax) -> [AnySyntaxProperty: GrammarNodeKind] {
     guard let kind = kind(of: node) else {
       return [:]
     }
-    var result: [CompletionGrammar.Slot: String] = [:]
-    for rule in grammar.choiceRules where rule.slot.kind == kind {
+    var result: [AnySyntaxProperty: GrammarNodeKind] = [:]
+    for rule in grammar.rules.choiceRules where grammar.position(of: rule.slot)?.kind == kind {
       var current: Syntax? = node
       while let candidate = current, self.kind(of: candidate) != rule.enclosing {
         current = candidate.parent
@@ -316,7 +312,7 @@ public final class ExpectationWalker {
   }
 
   /// The starters of a sequence of children of `node`.
-  private func starters(of children: [CompletionGrammar.Child], in node: Syntax, kind: CompletionGrammar.Kind) -> Set<CompletionStarter> {
+  private func starters(of children: [GrammarSlot], in node: Syntax, kind: SyntaxKind) -> Set<CompletionStarter> {
     grammar.startersOfSequence(children, owner: kind, in: context, at: site(of: node)).0
   }
 
@@ -355,9 +351,9 @@ public final class ExpectationWalker {
       if grammar.isContextBoundary(kind) {
         return .general
       }
-      if let slot = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id }),
+      if let property = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id })?.child.property,
         let context = grammar.context(
-          startedBy: CompletionGrammar.Slot(kind, slot.child.name),
+          startedBy: property,
           conditions: holdingConditions(on: parent)
         )
       {
@@ -410,7 +406,7 @@ public final class ExpectationWalker {
           starters: grammar.elementStarters(of: kind, at: position, in: context),
           nodeKind: kind,
           nodeStart: parent.position,
-          witnessSource: .kind(kind)
+          witnessSource: .kind(.kind(kind))
         )
       ]
     }
@@ -421,7 +417,7 @@ public final class ExpectationWalker {
     return [
       Expectation(
         kind: .insert,
-        source: "\(grammar.name(of: kind)).\(slot.child.name) at the next token",
+        source: "\(grammar.name(of: kind)).\(grammar.slotName(slot.child)) at the next token",
         starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent)),
         nodeKind: kind,
         nodeStart: parent.position,
@@ -489,7 +485,7 @@ public final class ExpectationWalker {
         result.append(
           Expectation(
             kind: .missing,
-            source: "\(grammar.name(of: kind)).\(slots[index].child.name) for the missing node",
+            source: "\(grammar.name(of: kind)).\(grammar.slotName(slots[index].child)) for the missing node",
             starters: starters(of: [slots[index].child], in: owner, kind: kind),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
@@ -507,7 +503,7 @@ public final class ExpectationWalker {
         result.append(
           Expectation(
             kind: .missing,
-            source: "\(grammar.name(of: kind)).\(children.map(\.name).joined(separator: ", ")) before the missing node",
+            source: "\(grammar.name(of: kind)).\(children.map(grammar.slotName).joined(separator: ", ")) before the missing node",
             starters: starters(of: children, in: owner, kind: kind),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
@@ -553,7 +549,7 @@ public final class ExpectationWalker {
       // add a missing token of the same kind after them, e.g. the '.' of 'foo.'
       // at the end of a line. The token is already written.
       if current.presence == .missing, !isRecoveredTwin(current, boundary: boundary), let parent = current.parent, let kind = kind(of: parent) {
-        if let base = grammar.base(of: kind), grammar.missingKinds.contains(kind) {
+        if let base = grammar.base(of: kind), grammar.rules.missingKinds.contains(kind) {
           // A node written in place of the missing node becomes part of the
           // missing node's parent.
           let owner = parent.parent ?? parent
@@ -564,7 +560,7 @@ public final class ExpectationWalker {
           let starters =
             slot.flatMap { slot in
               ownerKind.map { grammar.starters(of: slot.child, owner: $0, in: context, at: site(of: owner)) }
-            } ?? grammar.first(of: base, in: context)
+            } ?? grammar.first(of: .base(base), in: context)
           result.append(
             Expectation(
               kind: .missing,
@@ -573,7 +569,7 @@ public final class ExpectationWalker {
               nodeKind: self.kind(of: owner) ?? kind,
               nodeStart: start(of: owner, at: boundary),
               witnessSource: slot.flatMap { slot in ownerKind.map { .children([slot.child], owner: $0) } }
-                ?? .kind(base),
+                ?? .kind(.base(base)),
               site: slot == nil ? nil : site(of: owner)
             )
           )
@@ -591,7 +587,7 @@ public final class ExpectationWalker {
           result.append(
             Expectation(
               kind: .missing,
-              source: "\(grammar.name(of: kind)).\(children.map(\.name).joined(separator: ", "))",
+              source: "\(grammar.name(of: kind)).\(children.map(grammar.slotName).joined(separator: ", "))",
               starters: starters,
               nodeKind: kind,
               nodeStart: start(of: parent, at: boundary),
@@ -631,7 +627,7 @@ public final class ExpectationWalker {
       let trailing = slots[(lastIndex + 1)...].filter { $0.isEmpty && !$0.child.isUnexpected }
       let starters = starters(of: trailing.map(\.child), in: node, kind: kind)
       if !starters.isEmpty {
-        let names = trailing.map(\.child.name).joined(separator: ", ")
+        let names = trailing.map { grammar.slotName($0.child) }.joined(separator: ", ")
         result.append(
           Expectation(
             kind: .insert,
@@ -651,7 +647,7 @@ public final class ExpectationWalker {
     // A sequence expression isn't wrapped: its last operand is. Nor is an
     // operator in a sequence, e.g. the '+' of '1 +', which an operand follows.
     let wrappers =
-      kind != grammar.kind(of: .sequenceExpr) && !grammar.sequenceContinuationKinds.contains(kind) && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(
+      kind != .sequenceExpr && !grammar.rules.sequenceContinuationKinds.contains(kind) && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(
         of: kind,
         in: context,
         conditions: holdingConditions(on: node),
@@ -688,9 +684,9 @@ public final class ExpectationWalker {
           source: "\(grammar.name(of: kind)) wrapped by \(grammar.name(of: wrapper.kind))",
           starters: starters,
           nodeKind: wrapper.kind,
-          nodeStart: wrapper.kind == grammar.kind(of: .sequenceExpr) ? (spineSequence ?? node).position : node.position,
-          witnessSource: wrapper.kind == grammar.kind(of: .sequenceExpr)
-            ? .sequenceContinuation : .children(wrapper.children, owner: wrapper.kind)
+          nodeStart: wrapper.kind == .sequenceExpr ? (spineSequence ?? node).position : node.position,
+          witnessSource: wrapper.kind == .sequenceExpr
+            ? .sequenceContinuation : .children(wrapper.slots, owner: wrapper.kind)
         )
       )
     }
@@ -698,7 +694,7 @@ public final class ExpectationWalker {
     // Other kinds the node can be read as, e.g. a tuple type as the parameters
     // of a function type.
     for reading in grammar.readings(of: kind) {
-      let (starters, _) = grammar.startersOfSequence(reading.children, owner: reading.kind, in: context, at: .anywhere)
+      let (starters, _) = grammar.startersOfSequence(reading.slots, owner: reading.kind, in: context, at: .anywhere)
       result.append(
         Expectation(
           kind: .extend,
@@ -706,7 +702,7 @@ public final class ExpectationWalker {
           starters: starters,
           nodeKind: reading.kind,
           nodeStart: node.position,
-          witnessSource: .children(reading.children, owner: reading.kind)
+          witnessSource: .children(reading.slots, owner: reading.kind)
         )
       )
     }
@@ -721,10 +717,10 @@ public final class ExpectationWalker {
       var starters = grammar.elementStarters(of: parentKind, at: .later, in: context)
       // In a comma-separated collection, the next element needs a comma after
       // the current one first.
-      if let separator = slots(of: node)?.first(where: { $0.child.name == "trailingComma" }),
+      if let separator = slots(of: node)?.first(where: { grammar.isTrailingComma($0.child) }),
         separator.isEmpty
       {
-        starters = [.token(",")]
+        starters = [.token(.comma)]
       }
       result.append(
         Expectation(
@@ -733,7 +729,7 @@ public final class ExpectationWalker {
           starters: starters,
           nodeKind: parentKind,
           nodeStart: parent.position,
-          witnessSource: .kind(parentKind)
+          witnessSource: .kind(.kind(parentKind))
         )
       )
     }
@@ -749,7 +745,7 @@ public final class ExpectationWalker {
       return []
     }
     let position = boundary.previous?.endPositionBeforeTrailingTrivia ?? container.position
-    var children: [CompletionGrammar.Child] = []
+    var children: [GrammarSlot] = []
     for slot in slots where !slot.child.isUnexpected {
       // The child containing `previous`, and the ones before it.
       if slot.start < position || (slot.end <= position && !slot.isEmpty) {
@@ -767,7 +763,7 @@ public final class ExpectationWalker {
       break
     }
     let starters = starters(of: children, in: container, kind: kind)
-    let names = children.map(\.name).joined(separator: ", ")
+    let names = children.map(grammar.slotName).joined(separator: ", ")
     return [
       Expectation(
         kind: .insert,
@@ -785,26 +781,24 @@ public final class ExpectationWalker {
 
   /// Whether the slot holding `node` in its parent accepts any node of the base
   /// kind of `kind`.
-  private func slotAcceptsBase(of node: Syntax, kind: CompletionGrammar.Kind) -> Bool {
-    guard let base = grammar.base(of: kind), grammar.info(base).isBase, let parent = node.parent else {
+  private func slotAcceptsBase(of node: Syntax, kind: SyntaxKind) -> Bool {
+    guard let base = grammar.base(of: kind), let parent = node.parent else {
       return false
     }
     guard let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id }) else {
       // A collection element: the collection's element kinds.
-      if let parentKind = self.kind(of: parent),
-        let elementChoices = grammar.info(parentKind).elements
-      {
-        return elementChoices.contains(base)
+      if let parentKind = self.kind(of: parent), let elements = grammar.elements(of: parentKind) {
+        return elements.contains(.base(base))
       }
       return false
     }
-    return accepts(slot.child, base: base)
+    return accepts(slot.child.kind, base: base)
   }
 
-  private func accepts(_ child: CompletionGrammar.Child, base: CompletionGrammar.Kind) -> Bool {
-    switch child.kind {
+  private func accepts(_ slotKind: GrammarChildKind, base: GrammarBase) -> Bool {
+    switch slotKind {
     case .node(let kind):
-      return kind == base
+      return kind == .base(base)
     case .choices(let choices):
       return choices.contains { accepts($0, base: base) }
     default:
@@ -812,8 +806,8 @@ public final class ExpectationWalker {
     }
   }
 
-  private func kind(of node: Syntax) -> CompletionGrammar.Kind? {
-    return grammar.kind(of: node.kind)
+  private func kind(of node: Syntax) -> SyntaxKind? {
+    return grammar.contains(node.kind) ? node.kind : nil
   }
 
   private func slots(of node: Syntax) -> [Slot]? {
@@ -836,4 +830,30 @@ public final class ExpectationWalker {
 /// The conditions of the annotations that hold on a node.
 func holdingConditions(on node: Syntax) -> Set<CompletionCondition> {
   Set(CompletionCondition.allCases.filter { $0.holds(on: node) })
+}
+
+extension CompletionGrammar {
+  /// A description of a slot for the source of an expectation.
+  func slotName(_ slot: GrammarSlot) -> String {
+    slot.property.map(describe) ?? "unexpected nodes"
+  }
+
+  /// Whether the slot is a trailing comma, which separates the elements of a
+  /// collection.
+  func isTrailingComma(_ slot: GrammarSlot) -> Bool {
+    guard case .token(let choices) = slot.kind else {
+      return false
+    }
+    return choices == [.token(.comma)] && slot.isOptional
+  }
+
+  func name(of kind: SyntaxKind) -> String { "\(kind.syntaxNodeType)" }
+  func requiresLineStart(_ starter: CompletionStarter) -> Bool { rules.lineStartStarters.contains(starter) }
+  func isContextBoundary(_ kind: SyntaxKind) -> Bool { rules.contextBoundaries.contains(kind) }
+  func isNewlineSeparated(_ kind: SyntaxKind) -> Bool { rules.newlineSeparatedKinds.contains(kind) }
+  func isNonEmpty(_ kind: SyntaxKind) -> Bool { rules.nonEmptyKinds.contains(kind) }
+  func requiresNoTriviaBefore(wrapper kind: SyntaxKind) -> Bool { rules.noTriviaWrappers.contains(kind) }
+  func startersRequiringNoNewline(wrapper kind: SyntaxKind) -> Set<CompletionStarter> {
+    rules.noNewlineStarters[kind] ?? []
+  }
 }

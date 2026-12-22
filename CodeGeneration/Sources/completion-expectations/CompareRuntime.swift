@@ -16,12 +16,33 @@
 
 import CompletionRules
 import Foundation
-import SwiftCompletion
+@_spi(RawSyntax) import SwiftCompletion
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
 
+/// A starter of the prototype, described like the module describes its
+/// starters: an identifier slot by its node kind and layout index, e.g.
+/// `identifier[DeclReferenceExprSyntax[5]]`. A choice of a slot with node
+/// choices is the slot.
+private func runtimeDescription(of starter: Starter, grammar: Grammar) -> String {
+  guard case .identifier(let owner, let child) = starter,
+    let children = grammar.nodes[owner]?.layoutNode?.children,
+    let index = children.firstIndex(where: { slot in
+      if slot.identifier.text == child { return true }
+      if case .nodeChoices(let choices, _) = slot.kind {
+        return choices.contains { $0.identifier.text == child }
+      }
+      return false
+    })
+  else {
+    return starter.description
+  }
+  return "identifier[\(owner.syntaxType)[\(index)]]"
+}
+
 func runCompareRuntime(files: [String]) throws {
-  let walker = ExpectationWalker(grammar: Grammar())
+  let grammar = Grammar()
+  let walker = ExpectationWalker(grammar: grammar)
   let runtimeWalker = SwiftCompletion.ExpectationWalker()
   var positions = 0
   var differences = 0
@@ -49,17 +70,18 @@ func runCompareRuntime(files: [String]) throws {
       positions += 1
       let expected = walker.expectations(at: boundary).map { expectation in
         let roles = expectation.starters.compactMap { starter in
-          walker.role(of: starter, in: expectation).map { "\(starter): \($0)" }
+          walker.role(of: starter, in: expectation).map { "\(runtimeDescription(of: starter, grammar: grammar)): \($0)" }
         }.sorted()
+        let starters = expectation.starters.map { runtimeDescription(of: $0, grammar: grammar) }.sorted()
         return
-          "\(expectation.kind.rawValue) \(expectation.source) \(expectation.nodeKind.syntaxType)@\(expectation.nodeStart.utf8Offset): \(expectation.starters.map(\.description).sorted()) \(roles)"
+          "\(expectation.kind.rawValue) \(expectation.nodeKind.syntaxType)@\(expectation.nodeStart.utf8Offset): \(starters) \(roles)"
       }
       let actual = runtimeWalker.expectations(at: runtimeBoundary).map { expectation in
         let roles = expectation.starters.compactMap { starter in
           runtimeWalker.role(of: starter, in: expectation).map { "\(starter): \($0)" }
         }.sorted()
         return
-          "\(expectation.kind.rawValue) \(expectation.source) \(CompletionGrammar.shared.name(of: expectation.nodeKind))@\(expectation.nodeStart.utf8Offset): \(expectation.starters.map(\.description).sorted()) \(roles)"
+          "\(expectation.kind.rawValue) \(expectation.nodeKind.syntaxNodeType)@\(expectation.nodeStart.utf8Offset): \(expectation.starters.map(\.description).sorted()) \(roles)"
       }
       if expected != actual {
         differences += 1

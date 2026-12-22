@@ -10,7 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-import SwiftCompletion
+@_spi(RawSyntax) @testable import SwiftCompletion
 import SwiftParser
 import SwiftSyntax
 import XCTest
