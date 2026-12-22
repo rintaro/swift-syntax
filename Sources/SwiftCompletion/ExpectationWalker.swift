@@ -632,23 +632,23 @@ public final class ExpectationWalker {
     min(node.position, boundary.position)
   }
 
-  /// Whether `token` is in an element of a collection whose tokens are all
-  /// missing.
-  private func isInMissingElement(_ token: TokenSyntax) -> Bool {
+  /// The element of a collection whose tokens are all missing that `token` is
+  /// in, if the element can be omitted.
+  private func omittableMissingElement(containing token: TokenSyntax) -> Syntax? {
     var node = Syntax(token)
     while let parent = node.parent {
       if let parentKind = kind(of: parent), grammar.isCollection(parentKind) {
         guard node.tokens(viewMode: .all).allSatisfy({ $0.presence == .missing }) else {
-          return false
+          return nil
         }
         // The element can be omitted if the collection has other elements or
         // can be empty, e.g. not the condition of 'if'.
         let hasOtherElements = parent.children(viewMode: .sourceAccurate).contains { $0.id != node.id }
-        return hasOtherElements || !grammar.isNonEmpty(parentKind)
+        return hasOtherElements || !grammar.isNonEmpty(parentKind) ? node : nil
       }
       node = parent
     }
-    return false
+    return nil
   }
 
   /// The empty slots right before `node` in the nodes it starts, e.g. the
@@ -780,9 +780,11 @@ public final class ExpectationWalker {
           result += emptySlotsBefore(parent, boundary: boundary)
         } else if let slots = slots(of: parent), let index = slots.firstIndex(where: { $0.raw?.id == current.raw.id }) {
           // The empty slots right before the missing token can be written
-          // first, e.g. the elements before the missing ']' of '[x, '.
+          // first, e.g. the elements before the missing ']' of '[x, '. Only
+          // absent ones: a slot holding missing tokens, e.g. the argument the
+          // parser adds to 'foo(', has its own expectation from them.
           let empty = slots[..<index].reversed()
-            .prefix(while: { $0.isEmpty && !isRecoveredTwin(slot: $0, in: parent, boundary: boundary) }).reversed()
+            .prefix(while: { $0.isAbsent && !isRecoveredTwin(slot: $0, in: parent, boundary: boundary) }).reversed()
             .filter { !$0.child.isUnexpected }
           let children = empty.map(\.child) + [slots[index].child]
           let starters = starters(of: children, in: parent, kind: kind)
@@ -804,10 +806,14 @@ public final class ExpectationWalker {
         }
         // A missing token after this one can be written at the position only
         // if this one can be omitted: it's in a collection element that's all
-        // missing, e.g. the argument the parser adds to 'foo('.
-        if !isInMissingElement(current) {
+        // missing, e.g. the argument the parser adds to 'foo('. Then the next
+        // one is after the element, e.g. the ')', not the other missing tokens
+        // of the element, which can't be written without this one.
+        guard let element = omittableMissingElement(containing: current) else {
           break
         }
+        token = element.lastToken(viewMode: .all)?.nextToken(viewMode: .all)
+        continue
       }
       token = current.nextToken(viewMode: .all)
     }

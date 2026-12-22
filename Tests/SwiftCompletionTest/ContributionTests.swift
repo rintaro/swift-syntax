@@ -173,6 +173,14 @@ final class ContributionTests: XCTestCase {
     )
   }
 
+  /// The argument the parser adds to 'foo(' and the slot holding it are one
+  /// position: each contribution once, anchored at the missing argument.
+  func testNoDuplicateBeforeMissingDelimiter() throws {
+    let kinds = try plan("func f() {\n  foo(1️⃣\n}").contributions.map(\.kind)
+    XCTAssertEqual(kinds.filter { $0 == .lookup(.valueReference) }.count, 1, "\(kinds)")
+    XCTAssertEqual(kinds.filter { $0 == .implicitMembers }.count, 1, "\(kinds)")
+  }
+
   /// The contributions of one expectation are in the order of their kinds,
   /// and lookups in the order of their roles.
   func testContributionOrder() throws {
