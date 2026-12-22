@@ -94,7 +94,10 @@ private func isAccepted(
   let tree = Parser.parse(source: String(decoding: bytes, as: UTF8.self))
   let position = AbsolutePosition(utf8Offset: offset + (text.hasPrefix(" ") ? 1 : 0))
   guard let token = tree.token(at: position), token.positionAfterSkippingLeadingTrivia == position,
-    token.presence == .present, isTaken(token, as: starter)
+    token.presence == .present, isTaken(token, as: starter),
+    // A diagnostic on the token, e.g. a trailing closure separated from its
+    // callee by a blank line.
+    token.tokenDiagnostic == nil
   else {
     return false
   }

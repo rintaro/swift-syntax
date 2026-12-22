@@ -53,6 +53,8 @@ struct Site {
   var selectedChoices: [SlotName: String] = [:]
   /// Whether the restrictions of starters apply.
   var appliesRestrictions = true
+  /// Whether a blank line is between the node and the position.
+  var isAfterBlankLine = false
 
   /// A node not held by a slot with annotations of its own.
   static let anywhere = Site(heldBy: nil, conditions: [])
@@ -96,6 +98,7 @@ final class Grammar {
   private var nonEmptyKinds: Set<SyntaxNodeKind> = []
   private var noTriviaWrappers: Set<SyntaxNodeKind> = []
   private var noNewlineStarters: [SyntaxNodeKind: Set<Starter>] = [:]
+  private var notAfterBlankLineSlots: Set<SlotName> = []
   private var lineStartStarters: Set<Starter> = []
   private var newlineSeparatedKinds: Set<SyntaxNodeKind> = []
   private var witnesses: [SyntaxNodeKind: [Starter: [String]]] = [:]
@@ -160,6 +163,8 @@ final class Grammar {
         nonEmptyKinds.formUnion(kinds)
       case .layout(.noTriviaBefore(let wrappers)):
         noTriviaWrappers.formUnion(wrappers)
+      case .layout(.notAfterBlankLine(let slots)):
+        notAfterBlankLineSlots.formUnion(slots)
       case .layout(.noNewlineBefore(let wrappers, let starters)):
         for wrapper in wrappers {
           noNewlineStarters[wrapper, default: []].formUnion(starters)
@@ -271,6 +276,8 @@ final class Grammar {
         }
       case .nonEmpty(let kinds), .layout(.newlineSeparated(let kinds)):
         kinds.forEach(checkCollection)
+      case .layout(.notAfterBlankLine(let slots)):
+        slots.forEach(checkSlot)
       case .layout(.noTriviaBefore), .layout(.noNewlineBefore), .layout(.lineStart):
         break
       case .witness(let kind, let starter, let witness):
@@ -514,6 +521,9 @@ final class Grammar {
   /// The starters of a child of `owner`, where `owner` is at `site`.
   func starters(of child: Child, owner: SyntaxNodeKind, in context: Context, at site: Site) -> Set<Starter> {
     let slot = SlotName(owner, child.identifier.text)
+    if site.isAfterBlankLine && notAfterBlankLineSlots.contains(slot) {
+      return []
+    }
     let starters: Set<Starter>
     switch child.kind {
     case .node(let kind):
@@ -621,7 +631,12 @@ final class Grammar {
   /// The wrappers of a node of `kind`: nodes of the same base kind whose first
   /// child accepts `kind`, so they can take the place of the node, except
   /// those that don't wrap it, given the conditions that hold on it.
-  func wrappers(of kind: SyntaxNodeKind, in context: Context, conditions: Set<Condition> = []) -> [Wrapper] {
+  func wrappers(
+    of kind: SyntaxNodeKind,
+    in context: Context,
+    conditions: Set<Condition> = [],
+    isAfterBlankLine: Bool = false
+  ) -> [Wrapper] {
     guard let base = nodes[kind]?.base, base.isBase, base != .syntax else {
       return []
     }
@@ -638,7 +653,9 @@ final class Grammar {
         continue
       }
       let rest = Array(children.dropFirst())
-      let (starters, _) = startersOfSequence(rest, owner: wrapperKind, in: context, at: .anywhere)
+      var site = Site.anywhere
+      site.isAfterBlankLine = isAfterBlankLine
+      let (starters, _) = startersOfSequence(rest, owner: wrapperKind, in: context, at: site)
       if !starters.isEmpty {
         result.append(Wrapper(kind: wrapperKind, starters: starters, children: rest))
       }

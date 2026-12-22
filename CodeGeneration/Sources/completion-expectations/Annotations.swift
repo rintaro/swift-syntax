@@ -89,6 +89,9 @@ enum LayoutRule {
   /// The starters of the wrappers' slot after the wrapped node don't follow a
   /// newline, e.g. a call's '(', which starts a tuple on the next line.
   case noNewlineBefore(wrappers: Set<SyntaxNodeKind>, starters: Set<Starter>)
+  /// The slots aren't offered after a blank line, e.g. a trailing closure,
+  /// which the parser takes but diagnoses as separated from its callee.
+  case notAfterBlankLine(slots: Set<SlotName>)
   /// The starters are written only at the start of a line.
   case lineStart(Set<Starter>)
   /// The elements of the collections are separated by a newline or ';'.
@@ -186,4 +189,15 @@ private let generalAnnotations: [Annotation] = [
     .noNewlineBefore(wrappers: [.functionCallExpr, .subscriptCallExpr], starters: [.token("("), .token("[")])
   ),
   .layout(.newlineSeparated([.codeBlockItemList, .memberBlockItemList])),
+  // 'foo()⏎⏎{ 1 }': "braces here form a trailing closure separated from its
+  // callee by multiple newlines".
+  .layout(
+    .notAfterBlankLine(
+      slots: Set(
+        [SyntaxNodeKind.functionCallExpr, .subscriptCallExpr, .macroExpansionExpr, .macroExpansionDecl].flatMap {
+          [SlotName($0, "trailingClosure"), SlotName($0, "additionalTrailingClosures")]
+        }
+      )
+    )
+  ),
 ]

@@ -74,6 +74,8 @@ struct Boundary {
   let hasTriviaBefore: Bool
   /// Whether that trivia contains a newline.
   let hasNewlineBefore: Bool
+  /// Whether that trivia contains a blank line.
+  let hasBlankLineBefore: Bool
   /// The position.
   let position: AbsolutePosition
 
@@ -99,6 +101,8 @@ struct Boundary {
     let trivia = source[triviaStart..<offset.utf8Offset]
     self.hasTriviaBefore = !trivia.isEmpty
     self.hasNewlineBefore = trivia.contains(UInt8(ascii: "\n")) || trivia.contains(UInt8(ascii: "\r"))
+    let newlines = String(decoding: trivia, as: UTF8.self).filter(\.isNewline).count
+    self.hasBlankLineBefore = newlines >= 2
   }
 }
 
@@ -130,6 +134,8 @@ final class ExpectationWalker {
   let grammar: Grammar
   /// The context of the position being walked.
   private var context: Context = .general
+  /// Whether a blank line is between the token before the position and it.
+  private var isAfterBlankLine = false
 
   init(grammar: Grammar) {
     self.grammar = grammar
@@ -139,6 +145,7 @@ final class ExpectationWalker {
     // Each expectation is in the context of the node it comes from, e.g. the
     // slot of the next token can be in a matching pattern while the node
     // before the position isn't.
+    isAfterBlankLine = boundary.hasBlankLineBefore
     context = self.context(of: contextNode(boundary))
     // A missing node at the position has to be written first: the nodes
     // containing it can't be extended or followed until it is.
@@ -203,14 +210,20 @@ final class ExpectationWalker {
     }
     let conditions = grammar.conditions(on: node)
     guard let holder = held.parent else {
-      return Site(heldBy: nil, conditions: conditions, selectedChoices: selectedChoices(of: node))
+      return Site(
+        heldBy: nil,
+        conditions: conditions,
+        selectedChoices: selectedChoices(of: node),
+        isAfterBlankLine: isAfterBlankLine
+      )
     }
     let slot = slots(of: holder)?.first(where: { $0.raw?.id == held.raw.id })
     let heldBy = slot.flatMap { slot in kind(of: holder).map { SlotName($0, slot.child.identifier.text) } }
     return Site(
       heldBy: heldBy,
       conditions: conditions.union(grammar.conditions(on: holder)),
-      selectedChoices: selectedChoices(of: node)
+      selectedChoices: selectedChoices(of: node),
+      isAfterBlankLine: isAfterBlankLine
     )
   }
 
@@ -553,7 +566,12 @@ final class ExpectationWalker {
     // A sequence expression isn't wrapped: its last operand is. Nor is an
     // operator in a sequence, e.g. the '+' of '1 +', which an operand follows.
     let wrappers =
-      kind != .sequenceExpr && !grammar.sequenceContinuationKinds.contains(kind) && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(of: kind, in: context, conditions: grammar.conditions(on: node)) : []
+      kind != .sequenceExpr && !grammar.sequenceContinuationKinds.contains(kind) && slotAcceptsBase(of: node, kind: kind) ? grammar.wrappers(
+        of: kind,
+        in: context,
+        conditions: grammar.conditions(on: node),
+        isAfterBlankLine: isAfterBlankLine
+      ) : []
     // An operand of a sequence expression is continued by the sequence it's
     // in, not by a sequence expression wrapping it.
     let enclosingSequence = node.parent.flatMap { $0.kind == .exprList ? $0.parent : nil }
