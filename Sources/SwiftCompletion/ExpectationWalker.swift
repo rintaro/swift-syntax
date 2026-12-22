@@ -224,6 +224,24 @@ public final class ExpectationWalker {
     return found
   }
 
+  /// The trailing closure slots of calls, subscripts and macro expansions.
+  private static let trailingClosureSlots: Set<AnySyntaxProperty> = [
+    FunctionCallExprSyntax.layout[.trailingClosure], FunctionCallExprSyntax.layout[.additionalTrailingClosures],
+    SubscriptCallExprSyntax.layout[.trailingClosure], SubscriptCallExprSyntax.layout[.additionalTrailingClosures],
+    MacroExpansionExprSyntax.layout[.trailingClosure], MacroExpansionExprSyntax.layout[.additionalTrailingClosures],
+  ]
+
+  /// Whether the children of `node` after the position are its trailing
+  /// closures, e.g. the '{}' of 'foo()| {}'.
+  private func isFollowedOnlyByTrailingClosures(_ node: Syntax, boundary: Boundary) -> Bool {
+    guard let previous = boundary.previous, let slots = slots(of: node) else {
+      return false
+    }
+    let after = slots.filter { $0.start >= previous.endPosition && !$0.isEmpty }
+    return !after.isEmpty
+      && after.allSatisfy { slot in slot.child.property.map(Self.trailingClosureSlots.contains) ?? false }
+  }
+
   /// The expectations of what's written at the position.
   private func walk(_ boundary: Boundary) -> [Expectation] {
     // Each expectation is in the context of the node it comes from, e.g. the
@@ -264,6 +282,17 @@ public final class ExpectationWalker {
         result += spineExpectations(parent, boundary: boundary)
       }
       node = parent
+    }
+    // A call whose only children after the position are its trailing
+    // closures, e.g. 'foo()' in 'foo()| {}', can be extended at the position:
+    // the closures attach to what extends it, e.g. 'foo().bar {}'.
+    // Not if the call before the position is just its callee, e.g. 'foo' of
+    // 'foo| {}', which the spine extends.
+    if !isOpen, let container = node.parent, isFollowedOnlyByTrailingClosures(container, boundary: boundary),
+      slots(of: container)?.first(where: { !$0.isEmpty })?.raw?.id != node.raw.id
+    {
+      context = self.context(of: container)
+      result += spineExpectations(container, boundary: boundary).filter { $0.kind == .extend }
     }
     // The first node that extends past the position, unless that's the node
     // with the missing closing delimiter, whose expectation is the delimiter.

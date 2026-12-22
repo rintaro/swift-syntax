@@ -118,6 +118,17 @@ final class ContributionTests: XCTestCase {
     )
   }
 
+  /// Before the trailing closure of a call, the call can be extended, and the
+  /// closure attaches to what extends it, e.g. 'foo().bar {}'.
+  func testBeforeTrailingClosure() throws {
+    let plan = try plan("func f() {\n  foo()1️⃣ {}\n}")
+    let members = plan.contributions.compactMap { contribution -> String? in
+      if case .members(let base) = contribution.kind { return base.kind == .functionCallExpr ? "call" : "other" }
+      return nil
+    }
+    XCTAssertEqual(members, ["call"])
+  }
+
   /// The contributions of one expectation are in the order of their kinds,
   /// and lookups in the order of their roles.
   func testContributionOrder() throws {
