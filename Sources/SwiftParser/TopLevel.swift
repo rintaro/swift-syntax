@@ -196,7 +196,9 @@ extension Parser {
     } else if self.atStartOfDeclaration(allowInitDecl: allowInitDecl) {
       item = .decl(self.parseDeclaration())
       attachSemi = true
-    } else if self.atStartOfStatement(preferExpr: false) {
+    } else if self.atStartOfStatement(preferExpr: false) || (self.at(.identifier) && self.peek(isAt: .colon)) {
+      // 'foo:' at the start of an item is a statement label, even when what
+      // follows can't be labeled or isn't written yet.
       item = self.parseStatementItem()
       attachSemi = true
     } else if self.atStartOfExpression() {
