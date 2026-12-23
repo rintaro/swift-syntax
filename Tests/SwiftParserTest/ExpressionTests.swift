@@ -4564,17 +4564,28 @@ final class StatementExpressionTests: ParserTestCase {
   }
 
   func testLabelAtStartOfLineAfterTrailingClosure() {
-    // At the start of a line, the label may start a labeled statement.
+    // At the start of a line, the label starts a labeled statement.
     assertParse(
       """
       func f() {
         g() { 1 }
-        fn21️⃣:
+        fn2:1️⃣
       }
       """,
+      substructure: LabeledStmtSyntax(
+        label: .identifier("fn2"),
+        colon: .colonToken(),
+        statement: MissingStmtSyntax(placeholder: .identifier("<#statement#>", presence: .missing))
+      ),
       diagnostics: [
-        DiagnosticSpec(message: "unexpected code ':' in function")
-      ]
+        DiagnosticSpec(message: "expected statement in labeled statement", fixIts: ["insert statement"])
+      ],
+      fixedSource: """
+        func f() {
+          g() { 1 }
+          fn2: <#statement#>
+        }
+        """
     )
   }
 
