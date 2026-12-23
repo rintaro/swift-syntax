@@ -91,23 +91,27 @@ private func isAccepted(
   else {
     return false
   }
+  // Not in unexpected nodes, nor only as an argument name of a compound
+  // name, e.g. 'default' of 'foo(default:)', which completion doesn't offer.
   var node = token.parent
   while let current = node {
-    if current.kind == .unexpectedNodes {
+    if current.kind == .unexpectedNodes || current.kind == .declNameArguments {
       return false
     }
     node = current.parent
   }
   // What's before the written text has to be complete with it: no missing
   // token right before it, e.g. the member name of 'foo.' when '"a"' is
-  // written after it, and the token before it not in unexpected nodes.
+  // written after it, and the token before it not in unexpected nodes. A
+  // token without text is missing too, e.g. the name of 'func <x>', which
+  // the parser recovers as an empty operator.
   if let previous = token.previousToken(viewMode: .sourceAccurate) {
-    if previous.ancestorOrSelf(mapping: { $0.kind == .unexpectedNodes ? $0 : nil }) != nil {
+    if previous.ancestorOrSelf(mapping: { $0.kind == .unexpectedNodes ? $0 : nil }) != nil || previous.text.isEmpty {
       return false
     }
     var missing = previous.nextToken(viewMode: .all)
     while let current = missing, current.id != token.id {
-      if current.presence == .missing {
+      if current.presence == .missing || current.text.isEmpty {
         return false
       }
       missing = current.nextToken(viewMode: .all)
