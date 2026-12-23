@@ -36,6 +36,78 @@ final class AttributeTests: ParserTestCase {
     )
   }
 
+  func testCollectionTypeIsNotAnAttributeName() {
+    assertParse(
+      """
+      class C {
+        @1️⃣[T] func f() {}
+      }
+      """,
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in attribute", fixIts: ["insert name"]),
+        DiagnosticSpec(message: "unexpected code '[T]' in function"),
+      ],
+      fixedSource: """
+        class C {
+          @<#type#> [T] func f() {}
+        }
+        """
+    )
+  }
+
+  func testTupleTypeIsNotAnAttributeName() {
+    assertParse(
+      """
+      class C {
+        @1️⃣(T) func f() {}
+      }
+      """,
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in attribute", fixIts: ["insert name"]),
+        DiagnosticSpec(message: "unexpected code '(T)' in function"),
+      ],
+      fixedSource: """
+        class C {
+          @<#type#> (T) func f() {}
+        }
+        """
+    )
+  }
+
+  func testAttributeWithoutNameBeforeClosureCaptureList() {
+    assertParse(
+      """
+      foo { @1️⃣[self] () -> Foo in }
+      """,
+      substructure: ClosureCaptureClauseSyntax(
+        items: [ClosureCaptureSyntax(name: .keyword(.self))]
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in attribute", fixIts: ["insert name"])
+      ],
+      fixedSource: """
+        foo { @<#type#>[self] () -> Foo in }
+        """
+    )
+  }
+
+  func testAttributeWithoutNameBeforeClosureParameterClause() {
+    assertParse(
+      """
+      foo { @1️⃣(x) -> Foo in }
+      """,
+      substructure: ClosureParameterClauseSyntax(
+        parameters: [ClosureParameterSyntax(firstName: .identifier("x"))]
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in attribute", fixIts: ["insert name"])
+      ],
+      fixedSource: """
+        foo { @<#type#> (x) -> Foo in }
+        """
+    )
+  }
+
   func testMissingArgumentToAttributeFollowedByComment() {
     // The attribute's name in the message does not include its trailing trivia.
     assertParse(

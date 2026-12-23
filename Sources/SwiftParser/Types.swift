@@ -318,6 +318,11 @@ extension Parser {
 
   /// Parse the subset of types that we allow in attribute names.
   mutating func parseAttributeName() -> RawTypeSyntax {
+    // Not a tuple or collection type: '@[x]' has no attribute name, e.g. while
+    // writing an attribute before a closure capture list.
+    if self.at(.leftParen, .leftSquare) {
+      return RawTypeSyntax(RawMissingTypeSyntax(arena: self.arena))
+    }
     // Not a suppressed type: '@~Copyable' has no attribute name.
     return parseUnsuppressedSimpleType(allowTrailingOptional: false)
   }

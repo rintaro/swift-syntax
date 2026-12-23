@@ -211,9 +211,13 @@ extension Parser {
     case .required:
       shouldParseArgument = true
     case .customAttribute:
-      shouldParseArgument = self.withLookahead {
-        $0.atAttributeOrSpecifierArgument(lastTokenHadSpace: attributeNameHasTrailingSpace, forCustomAttribute: true)
-      }
+      // Without a name, '(' starts what follows the attribute, e.g. a closure
+      // parameter clause, rather than the attribute's arguments.
+      shouldParseArgument =
+        !attributeName.is(RawMissingTypeSyntax.self)
+        && self.withLookahead {
+          $0.atAttributeOrSpecifierArgument(lastTokenHadSpace: attributeNameHasTrailingSpace, forCustomAttribute: true)
+        }
     case .optional:
       shouldParseArgument = self.withLookahead {
         $0.atAttributeOrSpecifierArgument(lastTokenHadSpace: attributeNameHasTrailingSpace, forCustomAttribute: false)
@@ -1173,7 +1177,9 @@ extension Parser.Lookahead {
   }
 
   mutating func canParseCustomAttribute() -> Bool {
+    // The attribute name isn't a tuple or collection type.
     guard
+      !self.at(.leftParen, .leftSquare),
       let numTypeTokens = self.withLookahead({ $0.canParseSimpleType() ? $0.tokensConsumed : nil }),
       numTypeTokens >= 1
     else {
