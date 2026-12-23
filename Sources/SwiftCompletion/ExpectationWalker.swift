@@ -250,7 +250,9 @@ public final class ExpectationWalker {
     }
     isAfterBlankLine = variantBoundary.hasBlankLineBefore
     let offered = Set(expectations.flatMap(\.starters))
-    return applyLineStart(nextSlotExpectations(variantBoundary), boundary: variantBoundary).compactMap { expectation in
+    // What's written there replaces the placeholder, also as an element.
+    let atPlaceholder = nextSlotExpectations(variantBoundary, elementAnchor: { .replace($0) })
+    return applyLineStart(atPlaceholder, boundary: variantBoundary).compactMap { expectation in
       let added = expectation.filtering { !offered.contains($0) }
       return added.starters.isEmpty ? nil : added
     }
@@ -577,8 +579,14 @@ public final class ExpectationWalker {
   /// The expectations of the slot the next token fills: text written at the
   /// position can take the slot, e.g. the member name in '.|' followed by
   /// 'return obj' on the next line, which the parser reads as '.return', or
-  /// in '.|x', where the text written becomes part of 'x'.
-  private func nextSlotExpectations(_ boundary: Boundary) -> [Expectation] {
+  /// in '.|x', where the text written becomes part of 'x'. What's written
+  /// replaces the node in a slot that holds one node, as the C++ parser's
+  /// completion token takes the identifier after it, and is inserted before
+  /// an element of a collection, or as `elementAnchor` says.
+  private func nextSlotExpectations(
+    _ boundary: Boundary,
+    elementAnchor: (Syntax) -> CompletionAnchor = { .insertBefore($0) }
+  ) -> [Expectation] {
     let next = boundary.next
     guard next.tokenKind != .endOfFile, next.positionAfterSkippingLeadingTrivia >= boundary.position else {
       return []
@@ -614,7 +622,7 @@ public final class ExpectationWalker {
           starters: grammar.elementStarters(of: kind, at: position, in: context),
           nodeKind: kind,
           nodeStart: parent.position,
-          anchor: .insertBefore(node),
+          anchor: elementAnchor(node),
           witnessSource: .kind(.kind(kind))
         )
       ]
@@ -630,7 +638,7 @@ public final class ExpectationWalker {
         starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent)),
         nodeKind: kind,
         nodeStart: parent.position,
-        anchor: .insertBefore(node),
+        anchor: .replace(node),
         witnessSource: .children([slot.child], owner: kind),
         site: site(of: parent)
       )

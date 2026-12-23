@@ -137,6 +137,34 @@ final class ContributionTests: XCTestCase {
       let plan = try plan(source)
       XCTAssertTrue(plan.contributions.contains { $0.kind == .lookup(.valueReference) }, source)
       XCTAssertTrue(plan.contributions.contains { $0.kind == .implicitMembers }, source)
+      // The hole replaces the placeholder of the variant.
+      let lookup = try XCTUnwrap(plan.contributions.first { $0.kind == .lookup(.valueReference) })
+      guard case .replace(let node) = lookup.anchor else {
+        XCTFail("\(lookup.anchor)")
+        continue
+      }
+      XCTAssertEqual(node.trimmedDescription, "<#x#>", source)
+    }
+  }
+
+  /// What's written before the node of a slot that holds one node replaces
+  /// it, as the C++ parser's completion token takes the identifier after it.
+  func testSlotAtNextTokenReplacesItsNode() throws {
+    for (source, replaced) in [("let x = 1️⃣b", "b"), ("x.1️⃣foo", "foo")] {
+      let lookup = try XCTUnwrap(
+        try plan(source).contributions.first {
+          switch $0.kind {
+          case .lookup(.valueReference), .members: return true
+          default: return false
+          }
+        },
+        source
+      )
+      guard case .replace(let node) = lookup.anchor else {
+        XCTFail("\(source): \(lookup.anchor)")
+        continue
+      }
+      XCTAssertEqual(node.trimmedDescription, replaced, source)
     }
   }
 
