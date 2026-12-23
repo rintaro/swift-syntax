@@ -139,6 +139,8 @@ extension Parser {
         unexpectedBeforeSecondName: nil,
         secondName: nil
       )
+    } else if !colon.isMissing && self.atLabelInsteadOfType() {
+      type = RawTypeSyntax(RawMissingTypeSyntax(arena: self.arena))
     } else {
       // Parse the type node as we would normally do.
       type = self.parseType(misplacedSpecifiers: misplacedSpecifiers)
@@ -198,7 +200,8 @@ extension Parser {
     // try to parse the type regardless of the presence of the preceding colon
     // to tackle any unnamed parameter or missing colon
     // e.g. [X], (:[X]) or (x [X])
-    let canParseType = withLookahead { $0.canParseType() }
+    let isTypeMissing = colon != nil && self.atLabelInsteadOfType()
+    let canParseType = !isTypeMissing && withLookahead { $0.canParseType() }
     let type: RawTypeSyntax?
     if canParseType {
       type = self.parseType(misplacedSpecifiers: misplacedSpecifiers)
@@ -217,7 +220,7 @@ extension Parser {
 
     let ellipsis = self.consumeIfContextualPunctuator("...", remapping: .ellipsis)
 
-    let trailingComma = self.consume(if: .comma)
+    let trailingComma = self.consume(if: .comma) ?? (isTypeMissing ? missingToken(.comma) : nil)
 
     return RawClosureParameterSyntax(
       attributes: attributes,
@@ -242,12 +245,14 @@ extension Parser {
     let unexpectedBeforeColon: RawUnexpectedNodesSyntax?
     let colon: RawTokenSyntax?
     let type: RawTypeSyntax
+    var isTypeMissing = false
 
     if self.withLookahead({ $0.startsParameterName(isClosure: false, allowMisplacedSpecifierRecovery: false) }) {
       names = self.parseParameterNames()
 
       (unexpectedBeforeColon, colon) = self.expect(.colon)
-      if colon!.isMissing {
+      isTypeMissing = !colon!.isMissing && self.atLabelInsteadOfType()
+      if colon!.isMissing || isTypeMissing {
         // If there was no colon, don't try to parse a type either so we are not
         // skipping over unrelated tokens trying to find a type during recvoery.
         type = RawTypeSyntax(RawMissingTypeSyntax(arena: self.arena))
@@ -273,7 +278,7 @@ extension Parser {
       defaultValue = nil
     }
 
-    let trailingComma = self.consume(if: .comma)
+    let trailingComma = self.consume(if: .comma) ?? (isTypeMissing ? missingToken(.comma) : nil)
 
     return RawEnumCaseParameterSyntax(
       modifiers: modifiers,
@@ -288,6 +293,14 @@ extension Parser {
       trailingComma: trailingComma,
       arena: self.arena
     )
+  }
+}
+
+extension Parser {
+  /// Whether the next element's label is where a type is expected, e.g. 'b:'
+  /// in '(a: b: Int)': the type of the element before it isn't written yet.
+  mutating func atLabelInsteadOfType() -> Bool {
+    return self.atArgumentLabel(allowDollarIdentifier: true) && self.peek(isAt: .colon)
   }
 }
 

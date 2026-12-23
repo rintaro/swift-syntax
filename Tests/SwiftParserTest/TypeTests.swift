@@ -845,6 +845,33 @@ final class TypeTests: ParserTestCase {
       """
     )
   }
+
+  func testLabelWhereTupleElementTypeIsExpected() {
+    assertParse(
+      """
+      let x: (a: 1️⃣b: Int)
+      """,
+      substructure: TupleTypeElementListSyntax([
+        TupleTypeElementSyntax(
+          firstName: .identifier("a"),
+          colon: .colonToken(),
+          type: MissingTypeSyntax(placeholder: .identifier("<#type#>", presence: .missing)),
+          trailingComma: .commaToken(presence: .missing)
+        ),
+        TupleTypeElementSyntax(
+          firstName: .identifier("b"),
+          colon: .colonToken(),
+          type: IdentifierTypeSyntax(name: .identifier("Int"))
+        ),
+      ]),
+      diagnostics: [
+        DiagnosticSpec(message: "expected type and ',' in tuple type", fixIts: ["insert type and ','"])
+      ],
+      fixedSource: """
+        let x: (a: <#type#>, b: Int)
+        """
+    )
+  }
 }
 
 final class InlineArrayTypeTests: ParserTestCase {

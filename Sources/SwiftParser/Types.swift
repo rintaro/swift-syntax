@@ -819,7 +819,12 @@ extension Parser {
           continue
         }
         // Parse the type annotation.
-        let type = self.parseType(misplacedSpecifiers: misplacedSpecifiers)
+        let type: RawTypeSyntax
+        if colon?.isMissing == false && self.atLabelInsteadOfType() {
+          type = RawTypeSyntax(RawMissingTypeSyntax(arena: self.arena))
+        } else {
+          type = self.parseType(misplacedSpecifiers: misplacedSpecifiers)
+        }
         // A default argument is not allowed in a tuple type; parse it so that
         // it can be diagnosed.
         let unexpectedDefault: RawUnexpectedNodesSyntax?
