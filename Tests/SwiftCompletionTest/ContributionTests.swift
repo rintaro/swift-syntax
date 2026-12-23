@@ -143,7 +143,7 @@ final class ContributionTests: XCTestCase {
         XCTFail("\(lookup.anchor)")
         continue
       }
-      XCTAssertEqual(node.trimmedDescription, "<#x#>", source)
+      XCTAssertEqual(node.trimmedDescription, "<#_#>", source)
     }
   }
 
