@@ -123,8 +123,9 @@ func analyze(text: String, cursor: Int) -> Analysis {
   let offsets = TextOffsets(text: text)
   let offset = offsets.utf8Offset(utf16: cursor)
   var analysis = Analysis(offset: offset)
-  let tree = Parser.parse(source: text)
-  guard let boundary = Boundary(tree: tree, offset: AbsolutePosition(utf8Offset: offset)) else {
+  let parsed = Parser.parseIncrementally(source: text, parseTransition: nil)
+  let tree = parsed.tree
+  guard let boundary = Boundary(parsed: parsed, offset: AbsolutePosition(utf8Offset: offset)) else {
     analysis.note = "The cursor is in the middle of a token."
     return analysis
   }

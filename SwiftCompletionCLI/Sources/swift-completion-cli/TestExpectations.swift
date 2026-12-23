@@ -153,13 +153,8 @@ func runTestExpectations(files: [String]) throws {
         snippet = item.description
         offset = marker.offset - item.position.utf8Offset
       }
-      let snippetTree = Parser.parse(source: snippet)
-      guard
-        let boundary = Boundary(
-          tree: snippetTree,
-          offset: AbsolutePosition(utf8Offset: offset)
-        )
-      else {
+      let parsed = Parser.parseIncrementally(source: snippet, parseTransition: nil)
+      guard let boundary = Boundary(parsed: parsed, offset: AbsolutePosition(utf8Offset: offset)) else {
         continue
       }
       compared += 1

@@ -159,7 +159,7 @@ func runRecall(files: [String]) throws {
       if isInComment(parsed.tree, offset: offset) {
         continue
       }
-      guard let boundary = Boundary(tree: parsed.tree, offset: AbsolutePosition(utf8Offset: offset)) else {
+      guard let boundary = Boundary(parsed: parsed, offset: AbsolutePosition(utf8Offset: offset)) else {
         continue
       }
       positions.append(

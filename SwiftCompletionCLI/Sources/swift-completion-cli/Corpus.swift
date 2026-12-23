@@ -171,16 +171,14 @@ func runCorpus(files: [String]) throws {
         snippet = item.description
         offset = marker.offset - item.position.utf8Offset
       }
-      let snippetTree = Parser.parse(source: snippet)
+      let parsed = Parser.parseIncrementally(source: snippet, parseTransition: nil)
+      let snippetTree = parsed.tree
       if isInComment(snippetTree, offset: offset) {
         inComment += 1
         continue
       }
       guard
-        let boundary = Boundary(
-          tree: snippetTree,
-          offset: AbsolutePosition(utf8Offset: offset)
-        )
+        let boundary = Boundary(parsed: parsed, offset: AbsolutePosition(utf8Offset: offset))
       else {
         noBoundary += 1
         continue

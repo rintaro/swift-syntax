@@ -107,9 +107,23 @@ public struct Boundary {
   public let erasableTriviaStart: AbsolutePosition?
   /// The position.
   public let position: AbsolutePosition
+  /// The result of parsing the tree incrementally, if given, for reparsing
+  /// it with text written at the position.
+  public let parsed: IncrementalParseResult?
+
+  /// The boundary at a position of a tree parsed incrementally, whose result
+  /// makes reparsing it with text written at the position cheap.
+  public init?(parsed: IncrementalParseResult, offset: AbsolutePosition) {
+    self.init(tree: parsed.tree, offset: offset, parsed: parsed)
+  }
 
   public init?(tree: SourceFileSyntax, offset: AbsolutePosition) {
+    self.init(tree: tree, offset: offset, parsed: nil)
+  }
+
+  private init?(tree: SourceFileSyntax, offset: AbsolutePosition, parsed: IncrementalParseResult?) {
     self.position = offset
+    self.parsed = parsed
     var next: TokenSyntax?
     if let found = tree.token(at: offset) {
       if found.tokenKind != .endOfFile, found.endPositionBeforeTrailingTrivia <= offset {
@@ -208,11 +222,42 @@ public final class ExpectationWalker {
     return result
   }
 
+  /// The tree with `text` written at `position`, reparsed incrementally from
+  /// `parsed`, the result of parsing `tree`, if given.
+  private func reparse(
+    _ tree: SourceFileSyntax,
+    inserting text: String,
+    at position: AbsolutePosition,
+    parsed: IncrementalParseResult?
+  ) -> SourceFileSyntax {
+    var bytes = Array(tree.syntaxTextBytes)
+    bytes.insert(contentsOf: Array(text.utf8), at: position.utf8Offset)
+    let source = String(decoding: bytes, as: UTF8.self)
+    guard let parsed, parsed.tree.id == tree.id,
+      let edits = try? ConcurrentEdits(concurrent: [SourceEdit(range: position..<position, replacement: text)])
+    else {
+      return Parser.parse(source: source)
+    }
+    let transition = IncrementalParseTransition(previousIncrementalParseResult: parsed, edits: edits)
+    return Parser.parseIncrementally(source: source, parseTransition: transition).tree
+  }
+
   /// The number of missing tokens, tokens in unexpected nodes, and tokens
   /// with a diagnostic in a tree, other than the variant's placeholder, whose
   /// diagnostic is about being a placeholder.
-  private func errorCount(_ tree: SourceFileSyntax) -> Int {
-    tree.tokens(viewMode: .all).count { token in
+  ///
+  /// Only in the innermost statement or member containing the position: the
+  /// placeholder changes how the code around it parses, and counting in the
+  /// whole file would cost as much as parsing it.
+  private func errorCount(around boundary: Boundary) -> Int {
+    var scope = Syntax(boundary.previous ?? boundary.next)
+    while let parent = scope.parent,
+      !([.codeBlockItem, .memberBlockItem].contains(scope.kind) && scope.position <= boundary.position
+        && boundary.position <= scope.endPosition)
+    {
+      scope = parent
+    }
+    return scope.tokens(viewMode: .all).count { token in
       guard token.text != Self.variantPlaceholder else {
         return false
       }
@@ -243,11 +288,10 @@ public final class ExpectationWalker {
     else {
       return []
     }
-    var bytes = Array(tree.syntaxTextBytes)
-    bytes.insert(contentsOf: Array(Self.variantPlaceholder.utf8), at: boundary.position.utf8Offset)
-    let variant = Parser.parse(source: String(decoding: bytes, as: UTF8.self))
+    let variant = reparse(tree, inserting: Self.variantPlaceholder, at: boundary.position, parsed: boundary.parsed)
     guard let variantBoundary = Boundary(tree: variant, offset: boundary.position),
-      variantBoundary.next.text == Self.variantPlaceholder, errorCount(variant) <= errorCount(tree)
+      variantBoundary.next.text == Self.variantPlaceholder,
+      errorCount(around: variantBoundary) <= errorCount(around: boundary)
     else {
       return []
     }
