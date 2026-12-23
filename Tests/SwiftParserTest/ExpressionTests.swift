@@ -4525,6 +4525,69 @@ final class StatementExpressionTests: ParserTestCase {
     )
   }
 
+  func testTrailingClosureLabelWithoutClosure() {
+    assertParse(
+      """
+      func f() {
+        g() { 1 } fn2:1️⃣
+      }
+      """,
+      substructure: MultipleTrailingClosureElementSyntax(
+        label: .identifier("fn2"),
+        colon: .colonToken(),
+        closure: ClosureExprSyntax(
+          leftBrace: .leftBraceToken(presence: .missing),
+          statements: [],
+          rightBrace: .rightBraceToken(presence: .missing)
+        )
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected closure in trailing closure", fixIts: ["insert closure"])
+      ],
+      fixedSource: """
+        func f() {
+          g() { 1 } fn2: {
+        }
+        }
+        """
+    )
+  }
+
+  func testLabelAtStartOfLineAfterTrailingClosure() {
+    // At the start of a line, the label may start a labeled statement.
+    assertParse(
+      """
+      func f() {
+        g() { 1 }
+        fn21️⃣:
+      }
+      """,
+      diagnostics: [
+        DiagnosticSpec(message: "unexpected code ':' in function")
+      ]
+    )
+  }
+
+  func testStatementLabelAfterTrailingClosure() {
+    assertParse(
+      """
+      func f() {
+        g() { 1 }
+        fn2: for x in y {}
+      }
+      """,
+      substructure: LabeledStmtSyntax(
+        label: .identifier("fn2"),
+        colon: .colonToken(),
+        statement: ForStmtSyntax(
+          pattern: IdentifierPatternSyntax(identifier: .identifier("x")),
+          sequence: DeclReferenceExprSyntax(baseName: .identifier("y")),
+          body: CodeBlockSyntax(statements: [])
+        )
+      )
+    )
+  }
+
   func testTypedThrowsShorthandClosureParams() {
     assertParse(
       """

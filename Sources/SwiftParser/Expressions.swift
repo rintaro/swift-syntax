@@ -2381,7 +2381,20 @@ extension Parser {
     while self.withLookahead({ $0.atStartOfLabelledTrailingClosure() }) && self.hasProgressed(&loopProgress) {
       let (unexpectedBeforeLabel, label) = self.parseArgumentLabel()
       let (unexpectedBeforeColon, colon) = self.expect(.colon)
-      let closure = self.parseClosureExpression()
+      let closure: RawClosureExprSyntax
+      if self.at(.leftBrace) || self.currentToken.isEditorPlaceholder {
+        closure = self.parseClosureExpression()
+      } else {
+        // The closure isn't written yet. Don't let it take the '}' that
+        // follows, which closes an enclosing block.
+        closure = RawClosureExprSyntax(
+          leftBrace: missingToken(.leftBrace),
+          signature: nil,
+          statements: RawCodeBlockItemListSyntax(elements: .init(), arena: self.arena),
+          rightBrace: missingToken(.rightBrace),
+          arena: self.arena
+        )
+      }
       elements.append(
         RawMultipleTrailingClosureElementSyntax(
           unexpectedBeforeLabel,
@@ -2427,7 +2440,9 @@ extension Parser.Lookahead {
       return true
     }
 
-    return false
+    // A label with the closure not written yet: on the line of the previous
+    // closure, it can't be a statement label.
+    return !self.atStartOfLine
   }
 
   /// Recover invalid uses of trailing closures in a situation
