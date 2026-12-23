@@ -1173,4 +1173,61 @@ final class InlineArrayTypeTests: ParserTestCase {
         """
     )
   }
+
+  func testFunctionTypeWithoutReturnClause() {
+    assertParse(
+      """
+      func f(_: () throws1️⃣) {}
+      """,
+      substructure: FunctionTypeSyntax(
+        parameters: [],
+        effectSpecifiers: TypeEffectSpecifiersSyntax(
+          throwsClause: ThrowsClauseSyntax(throwsSpecifier: .keyword(.throws))
+        ),
+        returnClause: ReturnClauseSyntax(
+          arrow: .arrowToken(presence: .missing),
+          type: MissingTypeSyntax(placeholder: .identifier("<#type#>", presence: .missing))
+        )
+      ),
+      diagnostics: [
+        DiagnosticSpec(
+          message: "expected '->' and return type in function type",
+          fixIts: ["insert '->' and return type"]
+        )
+      ],
+      fixedSource: """
+        func f(_: () throws -> <#type#>) {}
+        """
+    )
+    assertParse(
+      """
+      func f(_: (Int) async throws(E)1️⃣) {}
+      """,
+      diagnostics: [
+        DiagnosticSpec(
+          message: "expected '->' and return type in function type",
+          fixIts: ["insert '->' and return type"]
+        )
+      ],
+      fixedSource: """
+        func f(_: (Int) async throws(E) -> <#type#>) {}
+        """
+    )
+  }
+
+  func testEffectSpecifierAfterParenthesizedResultType() {
+    // Before a body or a 'where' clause, the specifier is misplaced after the
+    // result type of the declaration.
+    assertParse(
+      """
+      func f() -> (Int) 1️⃣throws {}
+      """,
+      diagnostics: [
+        DiagnosticSpec(message: "'throws' must precede '->'", fixIts: ["move 'throws' in front of '->'"])
+      ],
+      fixedSource: """
+        func f() throws -> (Int) {}
+        """
+    )
+  }
 }

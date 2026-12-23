@@ -39,7 +39,17 @@ extension Parser {
   mutating func parseTypeScalar(misplacedSpecifiers: [RawTokenSyntax] = []) -> RawTypeSyntax {
     let specifiersAndAttributes = self.parseTypeAttributeList(misplacedSpecifiers: misplacedSpecifiers)
     var base = self.parseSimpleOrCompositionType()
-    if self.withLookahead({ $0.canParseFunctionTypeArrow() }) {
+    // A parenthesized type followed by effect specifiers but no '->', e.g.
+    // '() throws', is still a function type, with the return clause missing.
+    // Not before a body or a 'where' clause, e.g. '-> (Int) throws {', where
+    // the specifiers are misplaced after the result type of a declaration.
+    let isFunctionTypeWithoutArrow =
+      base.is(RawTupleTypeSyntax.self)
+      && self.withLookahead {
+        $0.consumeEffectsSpecifiers()
+        return $0.tokensConsumed > 0 && !$0.at(.leftBrace, .keyword(.where))
+      }
+    if isFunctionTypeWithoutArrow || self.withLookahead({ $0.canParseFunctionTypeArrow() }) {
       var (effectSpecifiers, yields) = self.parseTypeEffectSpecifiers()
       let returnClause = self.parseFunctionReturnClause(
         effectSpecifiers: &effectSpecifiers,

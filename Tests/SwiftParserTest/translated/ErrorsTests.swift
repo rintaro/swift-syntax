@@ -280,40 +280,32 @@ final class ErrorsTests: ParserTestCase {
     assertParse(
       """
       func incompleteThrowType() {
-        let _: () 1️⃣throws
+        let _: () throws1️⃣
       }
       """,
-      substructure: CodeBlockSyntax(
-        statements: CodeBlockItemListSyntax([
-          CodeBlockItemSyntax(
-            item: .decl(
-              DeclSyntax(
-                VariableDeclSyntax(
-                  bindingSpecifier: .keyword(.let),
-                  bindings: PatternBindingListSyntax([
-                    PatternBindingSyntax(
-                      pattern: WildcardPatternSyntax(),
-                      typeAnnotation: TypeAnnotationSyntax(
-                        type: TupleTypeSyntax(elements: TupleTypeElementListSyntax([]))
-                      )
-                    )
-                  ])
-                )
-              )
-            )
+      substructure: TypeAnnotationSyntax(
+        type: FunctionTypeSyntax(
+          parameters: [],
+          effectSpecifiers: TypeEffectSpecifiersSyntax(
+            throwsClause: ThrowsClauseSyntax(throwsSpecifier: .keyword(.throws))
           ),
-          CodeBlockItemSyntax(
-            item: .decl(
-              DeclSyntax(
-                UnexpectedCodeDeclSyntax(unexpectedCode: UnexpectedNodesSyntax([TokenSyntax.keyword(.throws)]))
-              )
-            )
-          ),
-        ])
+          returnClause: ReturnClauseSyntax(
+            arrow: .arrowToken(presence: .missing),
+            type: MissingTypeSyntax(placeholder: .identifier("<#type#>", presence: .missing))
+          )
+        )
       ),
       diagnostics: [
-        DiagnosticSpec(message: "unexpected 'throws' keyword in function")
-      ]
+        DiagnosticSpec(
+          message: "expected '->' and return type in function type",
+          fixIts: ["insert '->' and return type"]
+        )
+      ],
+      fixedSource: """
+        func incompleteThrowType() {
+          let _: () throws -> <#type#>
+        }
+        """
     )
   }
 
