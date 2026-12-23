@@ -1441,7 +1441,23 @@ extension Parser {
     case (.leftBrace, _)?:  // expr-closure
       return RawExprSyntax(self.parseClosureExpression())
     case (.period, let handle)?:  // .foo
+      let skipMemberName = self.isMemberPeriodFollowedByNextLine()
       let period = self.eat(handle)
+      if skipMemberName {
+        return RawExprSyntax(
+          RawMemberAccessExprSyntax(
+            base: nil,
+            period: period,
+            declName: RawDeclReferenceExprSyntax(
+              moduleSelector: nil,
+              baseName: missingToken(.identifier),
+              argumentNames: nil,
+              arena: self.arena
+            ),
+            arena: self.arena
+          )
+        )
+      }
 
       // Special case ".<integer_literal>" like ".4".  This isn't valid, but the
       // developer almost certainly meant to use "0.4".  Diagnose this, and

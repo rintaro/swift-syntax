@@ -2498,6 +2498,155 @@ final class ExpressionTests: ParserTestCase {
     XCTAssertEqual(edit.replacement, "")
   }
 
+  func testDeclarationOnNextLineIsNotMemberName() {
+    assertParse(
+      """
+      let y = x .1️⃣
+      2️⃣var z = 1
+      """,
+      substructure: VariableDeclSyntax(
+        bindingSpecifier: .keyword(.var),
+        bindings: [
+          PatternBindingSyntax(
+            pattern: IdentifierPatternSyntax(identifier: .identifier("z")),
+            initializer: InitializerClauseSyntax(value: IntegerLiteralExprSyntax(1))
+          )
+        ]
+      ),
+      substructureAfterMarker: "2️⃣",
+      diagnostics: [
+        DiagnosticSpec(locationMarker: "1️⃣", message: "expected name in member access", fixIts: ["insert name"])
+      ],
+      fixedSource: """
+        let y = x .<#identifier#>
+        var z = 1
+        """
+    )
+  }
+
+  func testStatementOnNextLineIsNotMemberName() {
+    assertParse(
+      """
+      func f() {
+        x = .1️⃣
+        2️⃣return y
+      }
+      """,
+      substructure: ReturnStmtSyntax(expression: DeclReferenceExprSyntax(baseName: .identifier("y"))),
+      substructureAfterMarker: "2️⃣",
+      diagnostics: [
+        DiagnosticSpec(locationMarker: "1️⃣", message: "expected name in member access", fixIts: ["insert name"])
+      ],
+      fixedSource: """
+        func f() {
+          x = .<#identifier#>
+          return y
+        }
+        """
+    )
+  }
+
+  func testDeclarationOnNextLineIsNotImplicitMemberName() {
+    assertParse(
+      """
+      struct S {
+        @W1️⃣(a: .2️⃣
+        var x
+      }
+      """,
+      substructure: VariableDeclSyntax(
+        attributes: [
+          .attribute(
+            AttributeSyntax(
+              attributeName: IdentifierTypeSyntax(name: .identifier("W")),
+              leftParen: .leftParenToken(),
+              arguments: .argumentList([
+                LabeledExprSyntax(
+                  label: .identifier("a"),
+                  colon: .colonToken(),
+                  expression: MemberAccessExprSyntax(
+                    declName: DeclReferenceExprSyntax(baseName: .identifier("", presence: .missing))
+                  )
+                )
+              ]),
+              rightParen: .rightParenToken(presence: .missing)
+            )
+          )
+        ],
+        bindingSpecifier: .keyword(.var),
+        bindings: [PatternBindingSyntax(pattern: IdentifierPatternSyntax(identifier: .identifier("x")))]
+      ),
+      diagnostics: [
+        DiagnosticSpec(locationMarker: "2️⃣", message: "expected name in member access", fixIts: ["insert name"]),
+        DiagnosticSpec(
+          locationMarker: "2️⃣",
+          message: "expected ')' to end attribute",
+          notes: [NoteSpec(locationMarker: "1️⃣", message: "to match this opening '('")],
+          fixIts: ["insert ')'"]
+        ),
+      ],
+      fixedSource: """
+        struct S {
+          @W(a: .<#identifier#>)
+          var x
+        }
+        """
+    )
+  }
+
+  func testKeywordMemberOnNextLine() {
+    // A keyword member on the next line followed by what can continue a
+    // member access, or by nothing, is a member.
+    assertParse(
+      """
+      let y = x .
+        bar
+      """
+    )
+    assertParse(
+      """
+      foo(a: .
+        default)
+      """
+    )
+    assertParse(
+      """
+      foo(a: .
+        class)
+      """
+    )
+    assertParse(
+      """
+      foo(a: .
+        do())
+      """
+    )
+    assertParse(
+      """
+      foo(a: .
+        if(x))
+      """
+    )
+    assertParse(
+      """
+      x = .
+        do { }
+      """
+    )
+    assertParse(
+      """
+      x = .
+        return
+      """
+    )
+    assertParse(
+      """
+      let y = x .
+        init(1)
+      """
+    )
+  }
+
   func testTabsIndentationInMultilineStringLiteral() {
     assertParse(
       #"""
