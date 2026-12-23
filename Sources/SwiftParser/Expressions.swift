@@ -2976,6 +2976,13 @@ extension Parser.Lookahead {
       return true
     }
 
+    // A '.' whose member name is missing, e.g. while it's being written, is
+    // still a member access of the base, which the parser recovers with a
+    // missing name.
+    if self.peek().isAtStartOfLine || self.peek(isAt: .poundEndif, .poundElse, .poundElseif) {
+      return true
+    }
+
     return self.peek().isLexerClassifiedKeyword || TokenSpec(.identifier) ~= self.peek()
   }
 
