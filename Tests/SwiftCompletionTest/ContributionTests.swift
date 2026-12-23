@@ -181,6 +181,27 @@ final class ContributionTests: XCTestCase {
     XCTAssertEqual(kinds.filter { $0 == .implicitMembers }.count, 1, "\(kinds)")
   }
 
+  /// A postfix suffix after 'try x' binds to 'x', 'try x.y', and a sequence
+  /// continues 'try x', of which it's an element: the same for 'await',
+  /// 'consume' and a prefix operator.
+  func testExtensionsOfAnOperand() throws {
+    for (source, operand, outer) in [
+      ("try x1️⃣", "x", "try x"), ("consume x1️⃣", "x", "consume x"), ("-x1️⃣", "x", "-x"),
+    ] {
+      let contributions = try plan(source).contributions
+      let members = contributions.compactMap { contribution -> String? in
+        if case .members(let base) = contribution.kind { return base.trimmedDescription }
+        return nil
+      }
+      let operators = contributions.compactMap { contribution -> String? in
+        if case .operators(let base) = contribution.kind { return base.trimmedDescription }
+        return nil
+      }
+      XCTAssertEqual(members, [operand], source)
+      XCTAssertEqual(operators, [outer], source)
+    }
+  }
+
   /// The contributions of one expectation are in the order of their kinds,
   /// and lookups in the order of their roles.
   func testContributionOrder() throws {

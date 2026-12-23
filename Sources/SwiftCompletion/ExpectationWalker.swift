@@ -274,6 +274,20 @@ public final class ExpectationWalker {
     return found
   }
 
+  /// Whether `node` is an expression whose last child with text is an
+  /// expression, e.g. the operand of 'try x', not e.g. an array element.
+  private func endsWithExpression(_ node: Syntax) -> Bool {
+    guard let kind = kind(of: node), grammar.base(of: kind) == .expr,
+      let last = slots(of: node)?.last(where: { !$0.isEmpty && !$0.child.isUnexpected })
+    else {
+      return false
+    }
+    if case .node(.base(.expr)) = last.child.kind {
+      return true
+    }
+    return false
+  }
+
   /// The trailing closure slots of calls, subscripts and macro expansions.
   private static let trailingClosureSlots: Set<AnySyntaxProperty> = [
     FunctionCallExprSyntax.layout[.trailingClosure], FunctionCallExprSyntax.layout[.additionalTrailingClosures],
@@ -885,7 +899,14 @@ public final class ExpectationWalker {
         current = parent
       }
     }
-    for wrapper in wrappers {
+    // An expression whose last child is an expression, e.g. 'try x', 'consume
+    // x' or '-x', is an element of a sequence that continues it, 'try x + y',
+    // while a postfix suffix binds to its operand, 'try x.y'. So it takes only
+    // the sequence, and its operand only the postfix suffixes.
+    let endsWithOperand = endsWithExpression(node)
+    let isOperand = node.parent.map(endsWithExpression) ?? false
+    for wrapper in wrappers
+    where !(endsWithOperand && wrapper.kind != .sequenceExpr) && !(isOperand && wrapper.kind == .sequenceExpr) {
       // A wrapper written without trivia before it, e.g. '!' in 'foo!',
       // replaces whitespace before the position.
       var replacedRange: Range<AbsolutePosition>? = nil
