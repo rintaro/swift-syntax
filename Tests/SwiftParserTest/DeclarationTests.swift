@@ -2111,6 +2111,33 @@ final class DeclarationTests: ParserTestCase {
     )
   }
 
+  func testFunctionWithGenericParametersWithoutName() {
+    assertParse(
+      "func 1️⃣<T>() {}",
+      substructure: FunctionDeclSyntax(
+        name: .identifier("", presence: .missing),
+        genericParameterClause: GenericParameterClauseSyntax(
+          parameters: GenericParameterListSyntax([GenericParameterSyntax(name: .identifier("T"))])
+        ),
+        signature: FunctionSignatureSyntax(parameterClause: FunctionParameterClauseSyntax(parameters: []))
+      ) {},
+      diagnostics: [
+        DiagnosticSpec(message: "expected identifier in function", fixIts: ["insert identifier"])
+      ],
+      fixedSource: """
+        func <#identifier#><T>() {}
+        """
+    )
+  }
+
+  func testOperatorFunctionWithGenericParameters() {
+    assertParse(
+      "func 1️⃣==<T>(lhs: T, rhs: T) -> Bool {}",
+      substructure: TokenSyntax.binaryOperator("=="),
+      substructureAfterMarker: "1️⃣"
+    )
+  }
+
   func testMacroExpansionDeclaration() {
     assertParse(
       """

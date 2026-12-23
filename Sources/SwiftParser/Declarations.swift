@@ -1381,7 +1381,9 @@ extension Parser {
         name = SyntaxText(rebasing: name.dropLast())
       }
       unexpectedBeforeIdentifier = nil
-      identifier = self.consumePrefix(name, as: .binaryOperator)
+      // Only '<', e.g. 'func <T>()': the name is missing before the generic
+      // parameter clause.
+      identifier = name.isEmpty ? missingToken(.identifier) : self.consumePrefix(name, as: .binaryOperator)
       unexpectedAfterIdentifier = nil
     } else {
       (unexpectedBeforeIdentifier, identifier) = self.expectIdentifier(keywordRecovery: true)
