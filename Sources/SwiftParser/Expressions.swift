@@ -2149,7 +2149,7 @@ extension Parser {
               unexpected = nil
               name = identifier
             } else {
-              (unexpected, name) = self.expect(.wildcard)
+              (unexpected, name) = self.expect(.wildcard, .identifier, default: .identifier)
             }
             keepGoing = consume(if: .comma)
             params.append(
@@ -2927,6 +2927,12 @@ extension Parser.Lookahead {
         if lookahead.at(.identifier) || lookahead.at(.wildcard) {
           lookahead.consumeAnyToken()
           continue
+        }
+        // A missing parameter before the rest of the signature, e.g.
+        // '{ a, in }', is still a closure signature, which recovers better than
+        // an unexpected ', in'.
+        if lookahead.at(.keyword(.in), .keyword(.throws), .arrow) {
+          break
         }
 
         return false
