@@ -191,12 +191,11 @@ private struct Slot {
   }
 }
 
-public final class ExpectationWalker {
+/// The walk from a position to the expectations at it. It keeps no state of
+/// a walk: the context of each phase comes from its node, and the layout from
+/// the boundary, so one walker can walk any positions, also concurrently.
+public struct ExpectationWalker: Sendable {
   let grammar: CompletionGrammar
-  /// The context of the position being walked.
-  private var context: CompletionContext = .general
-  /// Whether a blank line is between the token before the position and it.
-  private var isAfterBlankLine = false
 
   public init(grammar: CompletionGrammar = .shared) {
     self.grammar = grammar
@@ -295,7 +294,6 @@ public final class ExpectationWalker {
     else {
       return []
     }
-    isAfterBlankLine = variantBoundary.hasBlankLineBefore
     let offered = Set(expectations.flatMap(\.starters))
     // What's written there replaces the placeholder, also as an element.
     let atPlaceholder = nextSlotExpectations(variantBoundary, elementAnchor: { .replace($0) })
@@ -360,13 +358,11 @@ public final class ExpectationWalker {
     // Each expectation is in the context of the node it comes from, e.g. the
     // slot of the next token can be in a matching pattern while the node
     // before the position isn't.
-    isAfterBlankLine = boundary.hasBlankLineBefore
-    context = self.context(of: contextNode(boundary))
     // A missing node at the position has to be written first: the nodes
     // containing it can't be extended or followed until it is. A missing
     // closing delimiter doesn't close what's before it, which can still be
     // extended or followed, e.g. the argument of 'foo(bar()|'.
-    let missing = missingExpectations(boundary)
+    let missing = missingExpectations(boundary, context: context(of: contextNode(boundary)))
     let isOpen = !missing.isEmpty && isOnlyClosingDelimiterMissing(boundary)
     if !missing.isEmpty && !isOpen {
       return applyLineStart(missing, boundary: boundary)
@@ -374,9 +370,9 @@ public final class ExpectationWalker {
     let atNext = isOpen ? [] : nextSlotExpectations(boundary)
     var result: [Expectation] = missing
     guard let previous = boundary.previous else {
-      context = .general
+      let root = Syntax(boundary.next.root)
       return applyLineStart(
-        merge(result + containerExpectations(container: Syntax(boundary.next.root), boundary: boundary), atNext),
+        merge(result + containerExpectations(container: root, boundary: boundary, context: .general), atNext),
         boundary: boundary
       )
     }
@@ -391,8 +387,7 @@ public final class ExpectationWalker {
       }
       // A node ending with its line isn't continued on the next one.
       if !(boundary.hasNewlineBefore && isInLineEndSlot(parent)) {
-        context = self.context(of: parent)
-        result += spineExpectations(parent, boundary: boundary)
+        result += spineExpectations(parent, boundary: boundary, context: context(of: parent))
       }
       node = parent
     }
@@ -404,14 +399,14 @@ public final class ExpectationWalker {
     if !isOpen, let container = node.parent, isFollowedOnlyByTrailingClosures(container, boundary: boundary),
       slots(of: container)?.first(where: { !$0.isEmpty })?.raw?.id != node.raw.id
     {
-      context = self.context(of: container)
-      result += spineExpectations(container, boundary: boundary).filter { $0.kind == .extend }
+      result += spineExpectations(container, boundary: boundary, context: context(of: container)).filter {
+        $0.kind == .extend
+      }
     }
     // The first node that extends past the position, unless that's the node
     // with the missing closing delimiter, whose expectation is the delimiter.
     if !isOpen, let container = node.parent {
-      context = self.context(of: container)
-      result += containerExpectations(container: container, boundary: boundary)
+      result += containerExpectations(container: container, boundary: boundary, context: context(of: container))
     }
     return applyLineStart(merge(result, atNext), boundary: boundary)
   }
@@ -525,7 +520,7 @@ public final class ExpectationWalker {
   /// Where the slots of `node` are: the slot holding it, or the collection
   /// it's an element of, the conditions on the node holding it, and the
   /// choices its enclosing nodes decide.
-  private func site(of node: Syntax) -> Site {
+  private func site(of node: Syntax, at boundary: Boundary) -> Site {
     var held = node
     if let parent = node.parent, let parentKind = kind(of: parent), grammar.isCollection(parentKind) {
       held = parent
@@ -536,7 +531,7 @@ public final class ExpectationWalker {
         heldBy: nil,
         conditions: conditions,
         selectedChoices: selectedChoices(of: node),
-        isAfterBlankLine: isAfterBlankLine
+        isAfterBlankLine: boundary.hasBlankLineBefore
       )
     }
     let slot = slots(of: holder)?.first(where: { $0.raw?.id == held.raw.id })
@@ -545,7 +540,7 @@ public final class ExpectationWalker {
       heldBy: heldBy,
       conditions: conditions.union(holdingConditions(on: holder)),
       selectedChoices: selectedChoices(of: node),
-      isAfterBlankLine: isAfterBlankLine
+      isAfterBlankLine: boundary.hasBlankLineBefore
     )
   }
 
@@ -569,8 +564,14 @@ public final class ExpectationWalker {
   }
 
   /// The starters of a sequence of children of `node`.
-  private func starters(of children: [GrammarSlot], in node: Syntax, kind: SyntaxKind) -> Set<CompletionStarter> {
-    grammar.startersOfSequence(children, owner: kind, in: context, at: site(of: node)).0
+  private func starters(
+    of children: [GrammarSlot],
+    in node: Syntax,
+    kind: SyntaxKind,
+    context: CompletionContext,
+    boundary: Boundary
+  ) -> Set<CompletionStarter> {
+    grammar.startersOfSequence(children, owner: kind, in: context, at: site(of: node, at: boundary)).0
   }
 
   /// The node whose context is the position's: the first missing token
@@ -649,7 +650,7 @@ public final class ExpectationWalker {
       return []
     }
     // The context of the slot, which the node filling it is in.
-    context = self.context(of: node)
+    let context = self.context(of: node)
     if grammar.isCollection(kind) {
       // Before an element, where elements are separated by a newline, with a
       // newline on both sides.
@@ -682,12 +683,12 @@ public final class ExpectationWalker {
       Expectation(
         kind: .insert,
         source: "\(grammar.name(of: kind)).\(grammar.slotName(slot.child)) at the next token",
-        starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent)),
+        starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent, at: boundary)),
         nodeKind: kind,
         nodeStart: parent.position,
         anchor: .replace(node),
         witnessSource: .children([slot.child], owner: kind),
-        site: site(of: parent)
+        site: site(of: parent, at: boundary)
       )
     ]
   }
@@ -723,7 +724,7 @@ public final class ExpectationWalker {
   /// The empty slots right before `node` in the nodes it starts, e.g. the
   /// import kind before the missing path of 'import |': `node` has no text
   /// before the position, so the slots before it can be written first.
-  private func emptySlotsBefore(_ node: Syntax, boundary: Boundary) -> [Expectation] {
+  private func emptySlotsBefore(_ node: Syntax, boundary: Boundary, context: CompletionContext) -> [Expectation] {
     var result: [Expectation] = []
     var current = node
     while var owner = current.parent {
@@ -751,12 +752,12 @@ public final class ExpectationWalker {
           Expectation(
             kind: .missing,
             source: "\(grammar.name(of: kind)).\(grammar.slotName(slots[index].child)) for the missing node",
-            starters: starters(of: [slots[index].child], in: owner, kind: kind),
+            starters: starters(of: [slots[index].child], in: owner, kind: kind, context: context, boundary: boundary),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
             anchor: .replace(current),
             witnessSource: .children([slots[index].child], owner: kind),
-            site: site(of: owner)
+            site: site(of: owner, at: boundary)
           )
         )
       }
@@ -771,12 +772,12 @@ public final class ExpectationWalker {
             kind: .missing,
             source:
               "\(grammar.name(of: kind)).\(children.map(grammar.slotName).joined(separator: ", ")) before the missing node",
-            starters: starters(of: children, in: owner, kind: kind),
+            starters: starters(of: children, in: owner, kind: kind, context: context, boundary: boundary),
             nodeKind: kind,
             nodeStart: start(of: owner, at: boundary),
             anchor: .fill(owner),
             witnessSource: .children(children, owner: kind),
-            site: site(of: owner)
+            site: site(of: owner, at: boundary)
           )
         )
       }
@@ -809,7 +810,7 @@ public final class ExpectationWalker {
     return isRecoveredTwin(token, boundary: boundary)
   }
 
-  private func missingExpectations(_ boundary: Boundary) -> [Expectation] {
+  private func missingExpectations(_ boundary: Boundary, context: CompletionContext) -> [Expectation] {
     var token = boundary.previous?.nextToken(viewMode: .all) ?? boundary.next.root.firstToken(viewMode: .all)
     var result: [Expectation] = []
     while let current = token, current.id != boundary.next.id {
@@ -829,7 +830,9 @@ public final class ExpectationWalker {
           let slot = slots(of: owner)?.first(where: { $0.raw?.id == parent.raw.id })
           let starters =
             slot.flatMap { slot in
-              ownerKind.map { grammar.starters(of: slot.child, owner: $0, in: context, at: site(of: owner)) }
+              ownerKind.map {
+                grammar.starters(of: slot.child, owner: $0, in: context, at: site(of: owner, at: boundary))
+              }
             } ?? grammar.first(of: .base(base), in: context)
           result.append(
             Expectation(
@@ -841,12 +844,12 @@ public final class ExpectationWalker {
               anchor: .replace(parent),
               witnessSource: slot.flatMap { slot in ownerKind.map { .children([slot.child], owner: $0) } }
                 ?? .kind(.base(base)),
-              site: slot == nil ? nil : site(of: owner)
+              site: slot == nil ? nil : site(of: owner, at: boundary)
             )
           )
           // The empty slots before the missing node, e.g. the label of the
           // argument whose expression is missing in 'f(a: 1, |, b: 2)'.
-          result += emptySlotsBefore(parent, boundary: boundary)
+          result += emptySlotsBefore(parent, boundary: boundary, context: context)
         } else if let slots = slots(of: parent), let index = slots.firstIndex(where: { $0.raw?.id == current.raw.id }) {
           // The empty slots right before the missing token can be written
           // first, e.g. the elements before the missing ']' of '[x, '. Only
@@ -856,7 +859,7 @@ public final class ExpectationWalker {
             .prefix(while: { $0.isAbsent && !isRecoveredTwin(slot: $0, in: parent, boundary: boundary) }).reversed()
             .filter { !$0.child.isUnexpected }
           let children = empty.map(\.child) + [slots[index].child]
-          let starters = starters(of: children, in: parent, kind: kind)
+          let starters = starters(of: children, in: parent, kind: kind, context: context, boundary: boundary)
           result.append(
             Expectation(
               kind: .missing,
@@ -866,11 +869,11 @@ public final class ExpectationWalker {
               nodeStart: start(of: parent, at: boundary),
               anchor: .fill(parent),
               witnessSource: .children(children, owner: kind),
-              site: site(of: parent)
+              site: site(of: parent, at: boundary)
             )
           )
           if empty.count == slots[..<index].filter({ !$0.child.isUnexpected }).count {
-            result += emptySlotsBefore(parent, boundary: boundary)
+            result += emptySlotsBefore(parent, boundary: boundary, context: context)
           }
         }
         // A missing token after this one can be written at the position only
@@ -894,7 +897,7 @@ public final class ExpectationWalker {
   /// The expectations of a node that ends right before the position: its open
   /// slots after its last present child, its wrappers, and the next element if
   /// it's in a collection.
-  private func spineExpectations(_ node: Syntax, boundary: Boundary) -> [Expectation] {
+  private func spineExpectations(_ node: Syntax, boundary: Boundary, context: CompletionContext) -> [Expectation] {
     guard let kind = kind(of: node) else {
       return []
     }
@@ -903,7 +906,7 @@ public final class ExpectationWalker {
     // Open slots after the last child with text.
     if let slots = slots(of: node), let lastIndex = slots.lastIndex(where: { !$0.isEmpty }) {
       let trailing = slots[(lastIndex + 1)...].filter { $0.isEmpty && !$0.child.isUnexpected }
-      let starters = starters(of: trailing.map(\.child), in: node, kind: kind)
+      let starters = starters(of: trailing.map(\.child), in: node, kind: kind, context: context, boundary: boundary)
       if !starters.isEmpty {
         let names = trailing.map { grammar.slotName($0.child) }.joined(separator: ", ")
         result.append(
@@ -915,7 +918,7 @@ public final class ExpectationWalker {
             nodeStart: node.position,
             anchor: .fill(node),
             witnessSource: .children(trailing.map(\.child), owner: kind),
-            site: site(of: node)
+            site: site(of: node, at: boundary)
           )
         )
       }
@@ -932,7 +935,7 @@ public final class ExpectationWalker {
         of: kind,
         in: context,
         conditions: holdingConditions(on: node),
-        isAfterBlankLine: isAfterBlankLine
+        isAfterBlankLine: boundary.hasBlankLineBefore
       ) : []
     // An operand of a sequence expression is continued by the sequence it's
     // in, not by a sequence expression wrapping it.
@@ -1063,7 +1066,11 @@ public final class ExpectationWalker {
 
   /// The expectations of the first node that extends past the position: its
   /// empty slots between the child before the position and the child after it.
-  private func containerExpectations(container: Syntax, boundary: Boundary) -> [Expectation] {
+  private func containerExpectations(
+    container: Syntax,
+    boundary: Boundary,
+    context: CompletionContext
+  ) -> [Expectation] {
     guard let kind = kind(of: container), let slots = slots(of: container) else {
       return []
     }
@@ -1085,7 +1092,7 @@ public final class ExpectationWalker {
       }
       break
     }
-    let starters = starters(of: children, in: container, kind: kind)
+    let starters = starters(of: children, in: container, kind: kind, context: context, boundary: boundary)
     let names = children.map(grammar.slotName).joined(separator: ", ")
     return [
       Expectation(
@@ -1096,7 +1103,7 @@ public final class ExpectationWalker {
         nodeStart: container.position,
         anchor: .fill(container),
         witnessSource: .children(children, owner: kind),
-        site: site(of: container)
+        site: site(of: container, at: boundary)
       )
     ]
   }

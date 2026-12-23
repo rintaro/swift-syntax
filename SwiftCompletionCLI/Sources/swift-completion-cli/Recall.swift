@@ -140,6 +140,7 @@ private struct RecallResult {
 
 func runRecall(files: [String]) throws {
   let candidates = WitnessGenerator().recallCandidates()
+  let walker = ExpectationWalker()
 
   var positions: [RecallPosition] = []
   for path in files {
@@ -180,8 +181,6 @@ func runRecall(files: [String]) throws {
   results.withUnsafeMutableBufferPointer { results in
     DispatchQueue.concurrentPerform(iterations: positions.count) { index in
       let position = positions[index]
-      // A walker keeps the state of its walk, so one per position.
-      let walker = ExpectationWalker()
       let boundary = position.boundary
       // Only what's inserted at the position, which is what the probes write.
       let offeredNames = Set(
