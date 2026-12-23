@@ -865,79 +865,98 @@ public struct ExpectationWalker: Sendable {
       // The parser's recovery can put a present token in unexpected nodes and
       // add a missing token of the same kind after them, e.g. the '.' of 'foo.'
       // at the end of a line. The token is already written.
-      if current.presence == .missing, !isRecoveredTwin(current, boundary: boundary), let parent = current.parent,
-        let kind = kind(of: parent)
-      {
-        if let base = grammar.base(of: kind), grammar.rules.missingKinds.contains(kind) {
-          // A node written in place of the missing node becomes part of the
-          // missing node's parent.
-          let owner = parent.parent ?? parent
-          // The starters of the slot holding the missing node, with its
-          // restrictions, or of its base kind in a collection.
-          let ownerKind = self.kind(of: owner)
-          let slot = slots(of: owner)?.first(where: { $0.raw?.id == parent.raw.id })
-          let starters =
-            slot.flatMap { slot in
-              ownerKind.map {
-                grammar.starters(of: slot.child, owner: $0, in: context, at: site(of: owner, at: boundary))
-              }
-            } ?? grammar.first(of: .base(base), in: context)
-          result.append(
-            Expectation(
-              kind: .missing,
-              source: "\(grammar.name(of: kind))",
-              starters: starters,
-              nodeKind: self.kind(of: owner) ?? kind,
-              nodeStart: start(of: owner, at: boundary),
-              anchor: .replace(parent),
-              witnessSource: slot.flatMap { slot in ownerKind.map { .children([slot.child], owner: $0) } }
-                ?? .kind(.base(base)),
-              site: slot == nil ? nil : site(of: owner, at: boundary)
-            )
-          )
-          // The empty slots before the missing node, e.g. the label of the
-          // argument whose expression is missing in 'f(a: 1, |, b: 2)'.
-          result += emptySlotsBefore(parent, boundary: boundary, context: context)
-        } else if let slots = slots(of: parent), let index = slots.firstIndex(where: { $0.raw?.id == current.raw.id }) {
-          // The empty slots right before the missing token can be written
-          // first, e.g. the elements before the missing ']' of '[x, '. Only
-          // absent ones: a slot holding missing tokens, e.g. the argument the
-          // parser adds to 'foo(', has its own expectation from them.
-          let empty = slots[..<index].reversed()
-            .prefix(while: { $0.isAbsent && !isRecoveredTwin(slot: $0, in: parent, boundary: boundary) }).reversed()
-            .filter { !$0.child.isUnexpected }
-          let children = empty.map(\.child) + [slots[index].child]
-          let starters = starters(of: children, in: parent, kind: kind, context: context, boundary: boundary)
-          result.append(
-            Expectation(
-              kind: .missing,
-              source: "\(grammar.name(of: kind)).\(children.map(grammar.slotName).joined(separator: ", "))",
-              starters: starters,
-              nodeKind: kind,
-              nodeStart: start(of: parent, at: boundary),
-              anchor: .fill(parent),
-              witnessSource: .children(children, owner: kind),
-              site: site(of: parent, at: boundary)
-            )
-          )
-          if empty.count == slots[..<index].filter({ !$0.child.isUnexpected }).count {
-            result += emptySlotsBefore(parent, boundary: boundary, context: context)
-          }
-        }
-        // A missing token after this one can be written at the position only
-        // if this one can be omitted: it's in a collection element that's all
-        // missing, e.g. the argument the parser adds to 'foo('. Then the next
-        // one is after the element, e.g. the ')', not the other missing tokens
-        // of the element, which can't be written without this one.
-        guard let element = omittableMissingElement(containing: current) else {
-          break
-        }
-        token = element.lastToken(viewMode: .all)?.nextToken(viewMode: .all)
+      guard current.presence == .missing, !isRecoveredTwin(current, boundary: boundary),
+        let parent = current.parent, let kind = kind(of: parent)
+      else {
+        token = current.nextToken(viewMode: .all)
         continue
       }
-      token = current.nextToken(viewMode: .all)
+      if let base = grammar.base(of: kind), grammar.rules.missingKinds.contains(kind) {
+        result += missingNodeExpectations(parent, kind: kind, base: base, boundary: boundary, context: context)
+      } else {
+        result += missingTokenExpectations(current, in: parent, kind: kind, boundary: boundary, context: context)
+      }
+      // A missing token after this one can be written at the position only
+      // if this one can be omitted: it's in a collection element that's all
+      // missing, e.g. the argument the parser adds to 'foo('. Then the next
+      // one is after the element, e.g. the ')', not the other missing tokens
+      // of the element, which can't be written without this one.
+      guard let element = omittableMissingElement(containing: current) else {
+        break
+      }
+      token = element.lastToken(viewMode: .all)?.nextToken(viewMode: .all)
     }
     return result
+  }
+
+  /// The expectations of a missing node, e.g. the expression of 'let x = |':
+  /// a node written in place of it becomes part of the missing node's parent,
+  /// with the starters of the slot holding it, with its restrictions, or of
+  /// its base kind in a collection; and the empty slots before it.
+  private func missingNodeExpectations(
+    _ missing: Syntax,
+    kind: SyntaxKind,
+    base: GrammarBase,
+    boundary: Boundary,
+    context: CompletionContext
+  ) -> [Expectation] {
+    let owner = missing.parent ?? missing
+    let ownerKind = self.kind(of: owner)
+    let slot = slots(of: owner)?.first(where: { $0.raw?.id == missing.raw.id })
+    let starters =
+      slot.flatMap { slot in
+        ownerKind.map { grammar.starters(of: slot.child, owner: $0, in: context, at: site(of: owner, at: boundary)) }
+      } ?? grammar.first(of: .base(base), in: context)
+    let expectation = Expectation(
+      kind: .missing,
+      source: "\(grammar.name(of: kind))",
+      starters: starters,
+      nodeKind: ownerKind ?? kind,
+      nodeStart: start(of: owner, at: boundary),
+      anchor: .replace(missing),
+      witnessSource: slot.flatMap { slot in ownerKind.map { .children([slot.child], owner: $0) } }
+        ?? .kind(.base(base)),
+      site: slot == nil ? nil : site(of: owner, at: boundary)
+    )
+    // The empty slots before the missing node, e.g. the label of the argument
+    // whose expression is missing in 'f(a: 1, |, b: 2)'.
+    return [expectation] + emptySlotsBefore(missing, boundary: boundary, context: context)
+  }
+
+  /// The expectations of a missing token, e.g. the ']' of '[x, ', with the
+  /// absent slots right before it, which can be written first: a slot holding
+  /// missing tokens, e.g. the argument the parser adds to 'foo(', has its own
+  /// expectation from them. If all the slots before it are absent, also the
+  /// empty slots before its node.
+  private func missingTokenExpectations(
+    _ token: TokenSyntax,
+    in parent: Syntax,
+    kind: SyntaxKind,
+    boundary: Boundary,
+    context: CompletionContext
+  ) -> [Expectation] {
+    guard let slots = slots(of: parent), let index = slots.firstIndex(where: { $0.raw?.id == token.raw.id }) else {
+      return []
+    }
+    let before = slots[..<index].filter { !$0.child.isUnexpected }
+    let empty = slots[..<index].reversed()
+      .prefix(while: { $0.isAbsent && !isRecoveredTwin(slot: $0, in: parent, boundary: boundary) }).reversed()
+      .filter { !$0.child.isUnexpected }
+    let children = empty.map(\.child) + [slots[index].child]
+    let expectation = Expectation(
+      kind: .missing,
+      source: "\(grammar.name(of: kind)).\(children.map(grammar.slotName).joined(separator: ", "))",
+      starters: starters(of: children, in: parent, kind: kind, context: context, boundary: boundary),
+      nodeKind: kind,
+      nodeStart: start(of: parent, at: boundary),
+      anchor: .fill(parent),
+      witnessSource: .children(children, owner: kind),
+      site: site(of: parent, at: boundary)
+    )
+    guard empty.count == before.count else {
+      return [expectation]
+    }
+    return [expectation] + emptySlotsBefore(parent, boundary: boundary, context: context)
   }
 
   // MARK: The right spine
