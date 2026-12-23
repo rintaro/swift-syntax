@@ -2806,10 +2806,20 @@ final class ExpressionTests: ParserTestCase {
   func testSecondaryArgumentLabelDollarIdentifierInClosure() {
     assertParse(
       """
-      ℹ️{ a1️⃣: (a $2️⃣
+      ℹ️{ a: 1️⃣3️⃣(a4️⃣ $2️⃣
       """,
       diagnostics: [
-        DiagnosticSpec(locationMarker: "1️⃣", message: "unexpected code ': (a $' in closure"),
+        DiagnosticSpec(
+          locationMarker: "1️⃣",
+          message: "expected statement in labeled statement",
+          fixIts: ["insert statement"]
+        ),
+        DiagnosticSpec(
+          locationMarker: "4️⃣",
+          message: "expected ')' to end tuple",
+          notes: [NoteSpec(locationMarker: "3️⃣", message: "to match this opening '('")],
+          fixIts: ["insert ')'"]
+        ),
         DiagnosticSpec(
           locationMarker: "2️⃣",
           message: "expected '}' to end closure",
@@ -2818,7 +2828,7 @@ final class ExpressionTests: ParserTestCase {
         ),
       ],
       fixedSource: """
-        { a: (a $
+        { a: <#statement#>(a)$
         }
         """
     )

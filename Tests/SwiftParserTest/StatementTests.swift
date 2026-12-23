@@ -737,10 +737,41 @@ final class StatementTests: ParserTestCase {
 
   func testBogusLineLabel() {
     assertParse(
-      "LABEL1️⃣:",
+      "LABEL:1️⃣",
+      substructure: LabeledStmtSyntax(
+        label: .identifier("LABEL"),
+        colon: .colonToken(),
+        statement: MissingStmtSyntax(placeholder: .identifier("<#statement#>", presence: .missing))
+      ),
       diagnostics: [
-        DiagnosticSpec(message: "unexpected code ':' in source file")
-      ]
+        DiagnosticSpec(message: "expected statement in labeled statement", fixIts: ["insert statement"])
+      ],
+      fixedSource: "LABEL: <#statement#>"
+    )
+  }
+
+  func testLabelWithoutStatementInBlock() {
+    assertParse(
+      """
+      func f() {
+        foo:1️⃣
+        x()
+      }
+      """,
+      substructure: LabeledStmtSyntax(
+        label: .identifier("foo"),
+        colon: .colonToken(),
+        statement: MissingStmtSyntax(placeholder: .identifier("<#statement#>", presence: .missing))
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected statement in labeled statement", fixIts: ["insert statement"])
+      ],
+      fixedSource: """
+        func f() {
+          foo: <#statement#>
+          x()
+        }
+        """
     )
   }
 
