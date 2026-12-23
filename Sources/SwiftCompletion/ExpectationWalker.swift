@@ -725,6 +725,11 @@ public struct ExpectationWalker: Sendable {
     guard let slot = slots(of: parent)?.first(where: { $0.raw?.id == node.raw.id }), !slot.child.isUnexpected else {
       return []
     }
+    // Not a slot of a fixed token, e.g. the '}' of '{ 1 |}': the next token is
+    // already the token.
+    if case .token(let choices) = slot.child.kind, !choices.contains(.token(.identifier)) {
+      return []
+    }
     return [
       Expectation(
         kind: .insert,

@@ -176,6 +176,20 @@ final class ContributionTests: XCTestCase {
     )
   }
 
+  /// The token after the position isn't offered again, e.g. not '}' before
+  /// the '}' of a closure.
+  func testNoTokenBeforeItself() throws {
+    let walker = ExpectationWalker()
+    for source in ["foo { 1 1️⃣}", "let fn: (1️⃣) -> Void"] {
+      let (markers, text) = extractMarkers(source)
+      let boundary = try XCTUnwrap(
+        Boundary(tree: Parser.parse(source: text), offset: AbsolutePosition(utf8Offset: markers["1️⃣"]!))
+      )
+      let starters = walker.expectations(at: boundary).flatMap(\.starters).map(\.description)
+      XCTAssertFalse(starters.contains(boundary.next.text), source)
+    }
+  }
+
   /// After a blank line, an expression isn't continued with an operator,
   /// which is more likely the start of something else; after a newline, it
   /// is.
