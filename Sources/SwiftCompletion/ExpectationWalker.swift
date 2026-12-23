@@ -206,19 +206,29 @@ public struct ExpectationWalker: Sendable {
   /// without trivia before it, or a '#' that a directive spelled with it
   /// replaces. A word before the position is complete: the position continues
   /// it.
+  ///
+  /// They come from three readings of the position:
+  /// 1. the walk of the tree at the position;
+  /// 2. after a '#', the walk before it, for the directives spelled with it;
+  /// 3. the variant, the tree with a placeholder written at the position, for
+  ///    a reading the parser decided against by the tokens after it.
   public func expectations(at boundary: Boundary) -> [Expectation] {
-    var result = walk(boundary)
-    // '#' right before the position, which the parser takes as the start of
-    // a macro expansion, can be the start of a directive, e.g. '#if'.
-    if let pound = boundary.previous, pound.tokenKind == .pound, !boundary.hasTriviaBefore,
+    let walked = walk(boundary) + poundExpectations(boundary)
+    return walked + variantExpectations(boundary, besides: walked)
+  }
+
+  /// After a '#' right before the position, which the parser takes as the
+  /// start of a macro expansion: the directives spelled with it, e.g. '#if',
+  /// from the walk before it, replacing the '#'.
+  private func poundExpectations(_ boundary: Boundary) -> [Expectation] {
+    guard let pound = boundary.previous, pound.tokenKind == .pound, !boundary.hasTriviaBefore,
       let tree = boundary.next.root.as(SourceFileSyntax.self),
       let start = Boundary(tree: tree, offset: pound.positionAfterSkippingLeadingTrivia)
-    {
-      let replaced = pound.positionAfterSkippingLeadingTrivia..<boundary.position
-      result += walk(start).compactMap { $0.continuingPound(replacing: replaced) }
+    else {
+      return []
     }
-    result += variantExpectations(boundary, besides: result)
-    return result
+    let replaced = pound.positionAfterSkippingLeadingTrivia..<boundary.position
+    return walk(start).compactMap { $0.continuingPound(replacing: replaced) }
   }
 
   /// The tree with `text` written at `position`, reparsed incrementally from
@@ -353,62 +363,100 @@ public struct ExpectationWalker: Sendable {
       && after.allSatisfy { slot in slot.child.property.map(Self.trailingClosureSlots.contains) ?? false }
   }
 
-  /// The expectations of what's written at the position.
+  /// The expectations of what's written at the position, from the phases of
+  /// the walk, each in the context of the node it comes from:
+  /// 1. Missing nodes and tokens at the position, which are written first, so
+  ///    they're the only expectations, unless the missing tokens are closing
+  ///    delimiters, which don't close what's before them, e.g. the ')' of
+  ///    'foo(bar()|', where the argument is still open.
+  /// 2. The right spine: the nodes ending at the token before the position,
+  ///    with their open trailing slots, their extensions and the next element
+  ///    of a collection; and a call before its trailing closures.
+  /// 3. The container, the first node that extends past the position: its
+  ///    empty slots at the position.
+  /// 4. The slot the next token fills, unless an expectation of the phases
+  ///    before is for its node.
+  /// Last, the starters written only at the start of a line are removed if
+  /// the position isn't at one.
   private func walk(_ boundary: Boundary) -> [Expectation] {
-    // Each expectation is in the context of the node it comes from, e.g. the
-    // slot of the next token can be in a matching pattern while the node
-    // before the position isn't.
-    // A missing node at the position has to be written first: the nodes
-    // containing it can't be extended or followed until it is. A missing
-    // closing delimiter doesn't close what's before it, which can still be
-    // extended or followed, e.g. the argument of 'foo(bar()|'.
+    // 1. Missing nodes and tokens.
     let missing = missingExpectations(boundary, context: context(of: contextNode(boundary)))
     let isOpen = !missing.isEmpty && isOnlyClosingDelimiterMissing(boundary)
     if !missing.isEmpty && !isOpen {
       return applyLineStart(missing, boundary: boundary)
     }
-    let atNext = isOpen ? [] : nextSlotExpectations(boundary)
-    var result: [Expectation] = missing
-    guard let previous = boundary.previous else {
-      let root = Syntax(boundary.next.root)
-      return applyLineStart(
-        merge(result + containerExpectations(container: root, boundary: boundary, context: .general), atNext),
-        boundary: boundary
-      )
+    var result = missing
+
+    // 2. The right spine, up to the node with a missing closing delimiter,
+    // which is closed first.
+    let (spine, container) = rightSpine(boundary, stoppingAtMissingDelimiter: isOpen)
+    for node in spine {
+      // A node ending with its line isn't continued on the next one.
+      if boundary.hasNewlineBefore && isInLineEndSlot(node) {
+        continue
+      }
+      result += spineExpectations(node, boundary: boundary, context: context(of: node))
     }
 
-    // Walk up the right spine: the nodes whose last present token is `previous`.
-    var node: Syntax = Syntax(previous)
-    while let parent = node.parent, parent.lastToken(viewMode: .sourceAccurate)?.id == previous.id {
-      // Not the node with the missing closing delimiter, which is closed
-      // first, e.g. the call of 'foo(bar()|'.
-      if isOpen && parent.lastToken(viewMode: .all)?.id != previous.id {
-        break
+    // 3. The container, unless it's the node with the missing closing
+    // delimiter, whose expectation is the delimiter.
+    if !isOpen, let container {
+      // The child of the container before the position: the top of the
+      // spine, or the token before the position, e.g. the ')' of 'foo()| {}'.
+      if let top = spine.last ?? boundary.previous.map(Syntax.init) {
+        result += extensionsBeforeTrailingClosures(container, after: top, boundary: boundary)
       }
-      // A node ending with its line isn't continued on the next one.
-      if !(boundary.hasNewlineBefore && isInLineEndSlot(parent)) {
-        result += spineExpectations(parent, boundary: boundary, context: context(of: parent))
-      }
-      node = parent
-    }
-    // A call whose only children after the position are its trailing
-    // closures, e.g. 'foo()' in 'foo()| {}', can be extended at the position:
-    // the closures attach to what extends it, e.g. 'foo().bar {}'.
-    // Not if the call before the position is just its callee, e.g. 'foo' of
-    // 'foo| {}', which the spine extends.
-    if !isOpen, let container = node.parent, isFollowedOnlyByTrailingClosures(container, boundary: boundary),
-      slots(of: container)?.first(where: { !$0.isEmpty })?.raw?.id != node.raw.id
-    {
-      result += spineExpectations(container, boundary: boundary, context: context(of: container)).filter {
-        $0.kind == .extend
-      }
-    }
-    // The first node that extends past the position, unless that's the node
-    // with the missing closing delimiter, whose expectation is the delimiter.
-    if !isOpen, let container = node.parent {
       result += containerExpectations(container: container, boundary: boundary, context: context(of: container))
     }
-    return applyLineStart(merge(result, atNext), boundary: boundary)
+
+    // 4. The slot the next token fills.
+    if !isOpen {
+      result = merge(result, nextSlotExpectations(boundary))
+    }
+    return applyLineStart(result, boundary: boundary)
+  }
+
+  /// The nodes whose last present token is the token before the position,
+  /// innermost first, and the first node that extends past the position, the
+  /// root if no token is before it. With a missing closing delimiter, the
+  /// spine stops before the node with it.
+  private func rightSpine(
+    _ boundary: Boundary,
+    stoppingAtMissingDelimiter: Bool
+  ) -> (spine: [Syntax], container: Syntax?) {
+    guard let previous = boundary.previous else {
+      return ([], Syntax(boundary.next.root))
+    }
+    var spine: [Syntax] = []
+    var node = Syntax(previous)
+    while let parent = node.parent, parent.lastToken(viewMode: .sourceAccurate)?.id == previous.id {
+      if stoppingAtMissingDelimiter && parent.lastToken(viewMode: .all)?.id != previous.id {
+        break
+      }
+      spine.append(parent)
+      node = parent
+    }
+    return (spine, node.parent)
+  }
+
+  /// The extensions of a call whose only children after the position are its
+  /// trailing closures, e.g. 'foo()' in 'foo()| {}': the closures attach to
+  /// what extends it, e.g. 'foo().bar {}'. Not if what's before the position,
+  /// `top`, is just its callee, e.g. 'foo' of 'foo| {}', which the spine
+  /// extends.
+  private func extensionsBeforeTrailingClosures(
+    _ container: Syntax,
+    after top: Syntax,
+    boundary: Boundary
+  ) -> [Expectation] {
+    guard isFollowedOnlyByTrailingClosures(container, boundary: boundary),
+      slots(of: container)?.first(where: { !$0.isEmpty })?.raw?.id != top.raw.id
+    else {
+      return []
+    }
+    return spineExpectations(container, boundary: boundary, context: context(of: container)).filter {
+      $0.kind == .extend
+    }
   }
 
   /// Remove the starters written only at the start of a line if the position
