@@ -4598,6 +4598,33 @@ final class StatementExpressionTests: ParserTestCase {
     )
   }
 
+  func testLabelWhereClosureParameterTypeIsExpected() {
+    assertParse(
+      """
+      let c = { (a: 1️⃣b: Int) in }
+      """,
+      substructure: ClosureParameterListSyntax([
+        ClosureParameterSyntax(
+          firstName: .identifier("a"),
+          colon: .colonToken(),
+          type: MissingTypeSyntax(placeholder: .identifier("<#type#>", presence: .missing)),
+          trailingComma: .commaToken(presence: .missing)
+        ),
+        ClosureParameterSyntax(
+          firstName: .identifier("b"),
+          colon: .colonToken(),
+          type: IdentifierTypeSyntax(name: .identifier("Int"))
+        ),
+      ]),
+      diagnostics: [
+        DiagnosticSpec(message: "expected type and ',' in parameter", fixIts: ["insert type and ','"])
+      ],
+      fixedSource: """
+        let c = { (a: <#type#>, b: Int) in }
+        """
+    )
+  }
+
   func testTypedThrowsShorthandClosureParams() {
     assertParse(
       """

@@ -1347,6 +1347,69 @@ final class DeclarationTests: ParserTestCase {
     )
   }
 
+  func testLabelWhereParameterTypeIsExpected() {
+    assertParse(
+      """
+      func f(a: 1️⃣b: Int) {}
+      """,
+      substructure: FunctionParameterListSyntax([
+        FunctionParameterSyntax(
+          firstName: .identifier("a"),
+          colon: .colonToken(),
+          type: MissingTypeSyntax(placeholder: .identifier("<#type#>", presence: .missing)),
+          trailingComma: .commaToken(presence: .missing)
+        ),
+        FunctionParameterSyntax(
+          firstName: .identifier("b"),
+          colon: .colonToken(),
+          type: IdentifierTypeSyntax(name: .identifier("Int"))
+        ),
+      ]),
+      diagnostics: [
+        DiagnosticSpec(message: "expected type and ',' in parameter", fixIts: ["insert type and ','"])
+      ],
+      fixedSource: """
+        func f(a: <#type#>, b: Int) {}
+        """
+    )
+    assertParse(
+      """
+      init3️⃣(a: 1️⃣b: 2️⃣
+      """,
+      diagnostics: [
+        DiagnosticSpec(
+          locationMarker: "1️⃣",
+          message: "expected type and ',' in parameter",
+          fixIts: ["insert type and ','"]
+        ),
+        DiagnosticSpec(locationMarker: "2️⃣", message: "expected type in parameter", fixIts: ["insert type"]),
+        DiagnosticSpec(
+          locationMarker: "2️⃣",
+          message: "expected ')' to end parameter clause",
+          notes: [NoteSpec(locationMarker: "3️⃣", message: "to match this opening '('")],
+          fixIts: ["insert ')'"]
+        ),
+      ],
+      fixedSource: """
+        init(a: <#type#>, b: <#type#>)
+        """
+    )
+  }
+
+  func testLabelWhereEnumCaseParameterTypeIsExpected() {
+    assertParse(
+      """
+      enum E { case foo(a: 1️⃣b: Int) }
+      """,
+      diagnostics: [
+        DiagnosticSpec(message: "expected type and ',' in parameter", fixIts: ["insert type and ','"])
+      ],
+      fixedSource: """
+        enum E { case foo(a: <#type#>, b: Int) }
+        """
+    )
+  }
+
   func testAccessors() {
     assertParse(
       """
