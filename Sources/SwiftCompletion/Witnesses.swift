@@ -286,12 +286,24 @@ public final class WitnessGenerator {
 
   /// A sentence starting with `starter` that forms the sequence `slots`: the
   /// starter from the first slot that can produce it, followed by the shortest
-  /// sentences of the required slots after it.
+  /// sentences of the required slots after it. A slot that produces it with
+  /// the restrictions is preferred, e.g. the statements of a closure rather
+  /// than its signature for 'async', which names a parameter there.
   func witness(for starter: CompletionStarter, slots: [GrammarSlot], owner: SyntaxKind) -> [String]? {
     if let witness = annotatedWitnesses[.kind(owner)]?[starter] {
       return witness
     }
-    let site = Site(heldBy: nil, conditions: [], appliesRestrictions: false)
+    return witness(for: starter, slots: slots, owner: owner, appliesRestrictions: true)
+      ?? witness(for: starter, slots: slots, owner: owner, appliesRestrictions: false)
+  }
+
+  private func witness(
+    for starter: CompletionStarter,
+    slots: [GrammarSlot],
+    owner: SyntaxKind,
+    appliesRestrictions: Bool
+  ) -> [String]? {
+    let site = Site(heldBy: nil, conditions: [], appliesRestrictions: appliesRestrictions)
     for (index, slot) in slots.enumerated() where !slot.isExperimental && !slot.isUnexpected {
       if grammar.starters(of: slot, owner: owner, in: context, at: site).contains(starter),
         let property = slot.property,

@@ -14,9 +14,9 @@
 //
 // - `rethrows` is only an effect of a function declaration. In a function
 //   type, an arrow expression and a closure signature, the effect is `throws`.
-// - A closure signature starts with attributes, a capture list, parameters or
-//   `async`: `{ throws in }`, `{ -> Int in }` and `{ in }` aren't parsed as
-//   signatures.
+// - A closure signature starts with attributes, a capture list or
+//   parameters: `{ throws in }`, `{ -> Int in }` and `{ in }` aren't parsed as
+//   signatures, and in `{ async in }`, `async` is the name of a parameter.
 // - A side of a same-type requirement is a type, or as an expression, an
 //   integer literal for a value generic, possibly negated: `N == 3`,
 //   `N == -3`, but not `T == "a"`. So is a generic argument: `Vector<3, Int>`,
@@ -68,12 +68,14 @@ let expressionAnnotations: [Annotation] = [
     heldBy: FunctionEffectSpecifiersSyntax.layout[.throwsClause],
     .excluding([])
   ),
-  // A closure signature starts with attributes, captures, parameters or
-  // 'async': '{ throws in }', '{ -> Int in }' and '{ in }' aren't signatures.
+  // A closure signature starts with attributes, captures or parameters:
+  // '{ throws in }', '{ -> Int in }' and '{ in }' aren't signatures, and in
+  // '{ async in }', 'async' names a parameter. Effects follow a parameter
+  // clause, '{ () async in }'.
   .restrictedStarters(
     RestrictedSlot(ClosureExprSyntax.layout[.signature]),
     heldBy: nil,
-    .excluding([.keyword(.`throws`), .token(.arrow), .keyword(.`in`)])
+    .excluding([.keyword(.`async`), .keyword(.`throws`), .token(.arrow), .keyword(.`in`)])
   ),
   // The parser attaches no trailing closure to a literal or a key path: '1 {}'
   // is two statements. A macro expansion takes its own trailing closure.

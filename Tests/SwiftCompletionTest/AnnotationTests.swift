@@ -10,9 +10,10 @@
 //
 //===----------------------------------------------------------------------===//
 
+@_spi(RawSyntax) import SwiftSyntax
 import XCTest
 
-@testable import SwiftCompletion
+@_spi(RawSyntax) @testable import SwiftCompletion
 
 final class AnnotationTests: XCTestCase {
   /// The annotations agree with the grammar: what they exclude, select or
@@ -20,5 +21,18 @@ final class AnnotationTests: XCTestCase {
   func testAnnotationsMatchTheGrammar() {
     let problems = CompletionGrammar.shared.validate()
     XCTAssertEqual(problems, [], problems.joined(separator: "\n"))
+  }
+
+  /// A closure signature doesn't start with an effect: in '{ async in }',
+  /// 'async' names a parameter.
+  func testClosureSignatureStarters() throws {
+    let grammar = CompletionGrammar.shared
+    let signature = try XCTUnwrap(
+      grammar.layout(of: .closureExpr)?.first { $0.property == ClosureExprSyntax.layout[.signature] }
+    )
+    let starters = grammar.starters(of: signature, owner: .closureExpr, in: .general, at: .anywhere)
+    XCTAssertTrue(starters.contains(.token(.leftParen)))
+    XCTAssertFalse(starters.contains(.keyword(.async)))
+    XCTAssertFalse(starters.contains(.keyword(.throws)))
   }
 }
