@@ -96,7 +96,8 @@ struct GrammarSlot: Sendable {
     self.isExperimental = experimental
   }
 
-  static let unexpected = GrammarSlot(nil, .unexpected)
+  /// Unexpected nodes, which are absent unless the parser recovers.
+  static let unexpected = GrammarSlot(nil, .unexpected, optional: true)
 
   var isUnexpected: Bool {
     if case .unexpected = kind { return true }
