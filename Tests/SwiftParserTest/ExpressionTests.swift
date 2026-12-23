@@ -4384,6 +4384,65 @@ final class StatementExpressionTests: ParserTestCase {
     )
   }
 
+  func testShorthandClosureParamsWithMissingParam() {
+    assertParse(
+      """
+      foo { a, 1️⃣in }
+      """,
+      substructure: ClosureShorthandParameterListSyntax([
+        ClosureShorthandParameterSyntax(name: .identifier("a"), trailingComma: .commaToken()),
+        ClosureShorthandParameterSyntax(name: .identifier("", presence: .missing)),
+      ]),
+      diagnostics: [
+        DiagnosticSpec(message: "expected closure parameter in closure signature", fixIts: ["insert closure parameter"])
+      ],
+      fixedSource: """
+        foo { a, <#identifier#> in }
+        """
+    )
+
+    assertParse(
+      """
+      foo { a, 1️⃣throws -> Int in }
+      """,
+      substructure: ClosureSignatureSyntax(
+        parameterClause: .simpleInput([
+          ClosureShorthandParameterSyntax(name: .identifier("a"), trailingComma: .commaToken()),
+          ClosureShorthandParameterSyntax(name: .identifier("", presence: .missing)),
+        ]),
+        effectSpecifiers: TypeEffectSpecifiersSyntax(
+          throwsClause: ThrowsClauseSyntax(throwsSpecifier: .keyword(.throws))
+        ),
+        returnClause: ReturnClauseSyntax(type: IdentifierTypeSyntax(name: .identifier("Int")))
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected closure parameter in closure signature", fixIts: ["insert closure parameter"])
+      ],
+      fixedSource: """
+        foo { a, <#identifier#> throws -> Int in }
+        """
+    )
+
+    assertParse(
+      """
+      foo { a, 1️⃣-> Int in }
+      """,
+      substructure: ClosureSignatureSyntax(
+        parameterClause: .simpleInput([
+          ClosureShorthandParameterSyntax(name: .identifier("a"), trailingComma: .commaToken()),
+          ClosureShorthandParameterSyntax(name: .identifier("", presence: .missing)),
+        ]),
+        returnClause: ReturnClauseSyntax(type: IdentifierTypeSyntax(name: .identifier("Int")))
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected closure parameter in closure signature", fixIts: ["insert closure parameter"])
+      ],
+      fixedSource: """
+        foo { a, <#identifier#> -> Int in }
+        """
+    )
+  }
+
   func testArrayExprWithNoCommas() {
     assertParse("[() ()]")
 
