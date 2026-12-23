@@ -318,7 +318,8 @@ extension Parser {
 
   /// Parse the subset of types that we allow in attribute names.
   mutating func parseAttributeName() -> RawTypeSyntax {
-    return parseSimpleType(allowTrailingOptional: false)
+    // Not a suppressed type: '@~Copyable' has no attribute name.
+    return parseUnsuppressedSimpleType(allowTrailingOptional: false)
   }
 
   mutating func parseSimpleType(
