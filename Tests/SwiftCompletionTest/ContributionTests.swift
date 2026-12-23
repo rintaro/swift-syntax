@@ -268,6 +268,18 @@ final class ContributionTests: XCTestCase {
     )
   }
 
+  /// A member access at the start of a clause of a postfix '#if' is a member
+  /// of the base of the postfix '#if'.
+  func testMemberInPostfixIfConfig() throws {
+    let plan = try plan("p.distance(to: p)\n  #if true\n    .1️⃣aaa\n  #endif")
+    let bases = plan.contributions.compactMap { contribution -> String? in
+      if case .members(let base) = contribution.kind { return base.trimmedDescription }
+      return nil
+    }
+    XCTAssertEqual(bases, ["p.distance(to: p)"])
+    XCTAssertFalse(plan.contributions.contains { $0.kind == .implicitMembers })
+  }
+
   /// A member name without a base: the members of the contextual type.
   func testImplicitMember() throws {
     let plan = try plan("let x: E = .1️⃣")

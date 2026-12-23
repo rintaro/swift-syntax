@@ -157,7 +157,10 @@ public enum CompletionCondition: CaseIterable, Sendable {
   func holds(on node: Syntax) -> Bool {
     switch self {
     case .memberAccessWithoutBase:
-      return node.as(MemberAccessExprSyntax.self).map { $0.base == nil } ?? false
+      // A member access at the start of a clause of a postfix '#if' has the
+      // base of the postfix '#if'.
+      return node.as(MemberAccessExprSyntax.self).map { $0.base == nil && postfixIfConfigBase(of: node) == nil }
+        ?? false
     case .forWithCase:
       return node.as(ForStmtSyntax.self)?.caseKeyword != nil
     case .elseClause:
@@ -180,6 +183,30 @@ public enum CompletionCondition: CaseIterable, Sendable {
       return node.parent?.kind == .expressionStmt
     }
   }
+}
+
+/// The base of a postfix '#if' whose clause starts with `node`, e.g. 'foo'
+/// for '.bar' in 'foo⏎#if X⏎.bar⏎#endif': the clause continues the base, so
+/// a member access without a base at its start is a member of it. `node` is
+/// the clause itself, its elements, or a node starting them.
+func postfixIfConfigBase(of node: Syntax) -> ExprSyntax? {
+  var current = node
+  while current.kind != .ifConfigClause {
+    guard let parent = current.parent,
+      parent.firstToken(viewMode: .sourceAccurate)?.id == current.firstToken(viewMode: .sourceAccurate)?.id
+        || parent.kind == .ifConfigClause
+    else {
+      return nil
+    }
+    // Only the elements of a clause, not its condition.
+    if parent.kind == .ifConfigClause, current.keyPathInParent != \IfConfigClauseSyntax.elements {
+      return nil
+    }
+    current = parent
+  }
+  // A clause, in the clauses of a '#if', which is the config of a postfix
+  // '#if'.
+  return current.parent?.parent?.parent?.as(PostfixIfConfigExprSyntax.self)?.base
 }
 
 /// Where the starters of a slot are asked for: the slot holding the node with

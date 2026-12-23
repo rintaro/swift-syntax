@@ -226,7 +226,12 @@ extension ExpectationWalker {
           case (.period, .extend):
             add(.members(base: anchor.node), anchor)
           case (.period, _):
-            add(.implicitMembers, anchor)
+            // At the start of a clause of a postfix '#if', a member of its base.
+            if let base = postfixIfConfigBase(of: anchor.node) {
+              add(.members(base: Syntax(base)), anchor)
+            } else {
+              add(.implicitMembers, anchor)
+            }
           case (.leftParen, .extend):
             add(.callPattern(callee: anchor.node), anchor)
           case (.leftSquare, .extend):
@@ -281,8 +286,13 @@ extension ExpectationWalker {
   }
 
   /// The base of the member access whose member name the anchor is in.
+  /// Without a base, at the start of a clause of a postfix '#if', the base of
+  /// the postfix '#if'.
   private func memberAccessBase(at anchor: CompletionAnchor) -> Syntax? {
-    anchor.node.ancestorOrSelf(mapping: { $0.as(MemberAccessExprSyntax.self) })?.base.map(Syntax.init)
+    guard let access = anchor.node.ancestorOrSelf(mapping: { $0.as(MemberAccessExprSyntax.self) }) else {
+      return nil
+    }
+    return (access.base ?? postfixIfConfigBase(of: Syntax(access))).map(Syntax.init)
   }
 
   /// The call whose arguments or trailing closures the node is in: a function
