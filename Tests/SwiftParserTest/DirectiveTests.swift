@@ -70,6 +70,70 @@ final class DirectiveTests: ParserTestCase {
     )
   }
 
+  func testPostfixIfConfigExpressionWithMissingMemberName() {
+    assertParse(
+      """
+      foo
+      #if CONFIG
+        .1️⃣
+      #endif
+      """,
+      substructure: PostfixIfConfigExprSyntax(
+        base: DeclReferenceExprSyntax(baseName: .identifier("foo")),
+        config: IfConfigDeclSyntax(
+          clauses: IfConfigClauseListSyntax([
+            IfConfigClauseSyntax(
+              poundKeyword: .poundIfToken(),
+              condition: DeclReferenceExprSyntax(baseName: .identifier("CONFIG")),
+              elements: .postfixExpression(
+                ExprSyntax(
+                  MemberAccessExprSyntax(
+                    period: .periodToken(),
+                    declName: DeclReferenceExprSyntax(baseName: .identifier("", presence: .missing))
+                  )
+                )
+              )
+            )
+          ])
+        )
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in member access", fixIts: ["insert name"])
+      ],
+      fixedSource: """
+        foo
+        #if CONFIG
+          .<#identifier#>
+        #endif
+        """
+    )
+    assertParse(
+      """
+      foo
+      #if CONFIG
+        .1️⃣
+      #else
+        .bar
+      #endif
+      """,
+      substructure: MemberAccessExprSyntax(
+        period: .periodToken(),
+        declName: DeclReferenceExprSyntax(baseName: .identifier("", presence: .missing))
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in member access", fixIts: ["insert name"])
+      ],
+      fixedSource: """
+        foo
+        #if CONFIG
+          .<#identifier#>
+        #else
+          .bar
+        #endif
+        """
+    )
+  }
+
   func testPostfixIfConfigExpressionContainsPoundIf() {
     assertParse(
       """
