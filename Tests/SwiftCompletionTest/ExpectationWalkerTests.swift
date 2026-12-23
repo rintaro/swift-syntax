@@ -55,6 +55,31 @@ final class ExpectationWalkerTests: XCTestCase {
     XCTAssertFalse(result.starters.contains("integerLiteral"))
   }
 
+  /// After a statement and a blank line: not the '(' of a compound name,
+  /// which a call offers, nor generic arguments, a postfix '#if' or a ';'.
+  /// Generic arguments are offered on the same line only.
+  func testAfterStatementAndBlankLine() throws {
+    func expectations(_ markedSource: String) throws -> [Expectation] {
+      let (markers, source) = extractMarkers(markedSource)
+      let boundary = try XCTUnwrap(
+        Boundary(tree: Parser.parse(source: source), offset: AbsolutePosition(utf8Offset: markers["1️⃣"]!))
+      )
+      return ExpectationWalker().expectations(at: boundary)
+    }
+    let afterBlankLine = try expectations("func f() {\n  foo\n\n  1️⃣\n}")
+    XCTAssertFalse(
+      afterBlankLine.contains { [.genericSpecializationExpr, .postfixIfConfigExpr].contains($0.nodeKind) }
+    )
+    XCTAssertFalse(afterBlankLine.contains { $0.nodeKind == .declReferenceExpr })
+    XCTAssertFalse(
+      afterBlankLine.contains { $0.nodeKind == .codeBlockItem && $0.starters.contains { $0.description == ";" } }
+    )
+    XCTAssertTrue(try expectations("func f() {\n  foo1️⃣\n}").contains { $0.nodeKind == .genericSpecializationExpr })
+    XCTAssertFalse(
+      try expectations("func f() {\n  foo\n  1️⃣\n}").contains { $0.nodeKind == .genericSpecializationExpr }
+    )
+  }
+
   /// An optional binding is introduced by 'let' or 'var', not by the
   /// underscored specifiers, and '_borrowing' binds only in a matching
   /// pattern.

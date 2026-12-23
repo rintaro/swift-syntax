@@ -31,6 +31,13 @@ private let baseName = RestrictedSlot(DeclReferenceExprSyntax.layout[.baseName])
 private let memberName = MemberAccessExprSyntax.layout[.declName]
 
 let nameReferenceAnnotations: [Annotation] = [
+  // The argument names of a compound name, 'foo(x:y:)', start with the same
+  // '(' as the arguments of a call, which offer the labels of the callee.
+  .restrictedStarters(
+    RestrictedSlot(DeclReferenceExprSyntax.layout[.argumentNames]),
+    heldBy: nil,
+    .excluding([.token(.leftParen)])
+  ),
   // As an expression, a name isn't 'deinit' or 'subscript', which start
   // declarations, nor an integer literal, which is a literal expression. An
   // operator only as a whole argument (see below).

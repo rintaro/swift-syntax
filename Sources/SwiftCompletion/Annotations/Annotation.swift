@@ -208,6 +208,9 @@ private let generalAnnotations: [Annotation] = [
       starters: [.token(.leftParen), .token(.leftSquare)]
     )
   ),
+  // The parser takes generic arguments on the next line, 'foo⏎<Int>()', but
+  // like the arguments of a call, they're offered on the same line only.
+  .layout(.noNewlineBefore(wrappers: [.genericSpecializationExpr], starters: [.token(.leftAngle)])),
   .layout(.newlineSeparated([.codeBlockItemList, .memberBlockItemList])),
   // 'foo()⏎⏎{ 1 }': "braces here form a trailing closure separated from its
   // callee by multiple newlines".
@@ -220,8 +223,21 @@ private let generalAnnotations: [Annotation] = [
     ])
   ),
   // 'foo()⏎⏎+ 1' continues 'foo()', but after a blank line, an operator is
-  // more likely the start of something else, like a trailing closure.
-  .layout(.wrappersNotAfterBlankLine([.sequenceExpr])),
+  // more likely the start of something else, like a trailing closure. So is
+  // a postfix '#if'.
+  .layout(.wrappersNotAfterBlankLine([.sequenceExpr, .postfixIfConfigExpr])),
+  // A ';' after a statement or a member separates it from the next one on the
+  // same line, which completion doesn't offer to write.
+  .restrictedStarters(
+    RestrictedSlot(CodeBlockItemSyntax.layout[.semicolon]),
+    heldBy: nil,
+    .excluding([.token(.semicolon)])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(MemberBlockItemSyntax.layout[.semicolon]),
+    heldBy: nil,
+    .excluding([.token(.semicolon)])
+  ),
 ]
 
 // MARK: Compiled annotations
