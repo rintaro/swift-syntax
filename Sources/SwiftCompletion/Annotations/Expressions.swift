@@ -118,15 +118,17 @@ let expressionAnnotations: [Annotation] = [
     .only([.token(.integerLiteral), .token(.prefixOperator)])
   ),
   // An attribute name is a type, but not one starting with '@', 'inout',
-  // 'repeat' or a prefix operator. The parser takes a type specifier, 'some',
-  // 'any' and 'each' after '@' as the name of an attribute, e.g. '@sending'.
+  // 'repeat', a prefix operator, '(' or '['. The parser takes a type
+  // specifier, 'some', 'any' and 'each' after '@' as the name of an attribute,
+  // e.g. '@sending'.
   .restrictedStarters(
     RestrictedSlot(AttributeSyntax.layout[.attributeName]),
     heldBy: nil,
     .excluding([
-      .token(.atSign), .keyword(.`inout`), .keyword(.`repeat`), .token(.prefixOperator), .keyword(.sending),
-      .keyword(.borrowing), .keyword(.consuming), .keyword(.isolated), .keyword(.nonisolated), .keyword(._const),
-      .keyword(.__owned), .keyword(.__shared), .keyword(.some), .keyword(.any), .keyword(.each),
+      .token(.atSign), .keyword(.`inout`), .keyword(.`repeat`), .token(.prefixOperator), .token(.leftParen),
+      .token(.leftSquare), .keyword(.sending), .keyword(.borrowing), .keyword(.consuming), .keyword(.isolated),
+      .keyword(.nonisolated), .keyword(._const), .keyword(.__owned), .keyword(.__shared), .keyword(.some),
+      .keyword(.any), .keyword(.each),
     ])
   ),
 ]
