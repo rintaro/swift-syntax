@@ -17,6 +17,25 @@ import SwiftSyntaxBuilder
 import XCTest
 
 final class AttributeTests: ParserTestCase {
+  func testSuppressedTypeIsNotAnAttributeName() {
+    assertParse(
+      """
+      class C {
+        @1️⃣~x func f() {}
+      }
+      """,
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in attribute", fixIts: ["insert name"]),
+        DiagnosticSpec(message: "unexpected code '~x' in function"),
+      ],
+      fixedSource: """
+        class C {
+          @<#type#> ~x func f() {}
+        }
+        """
+    )
+  }
+
   func testMissingArgumentToAttributeFollowedByComment() {
     // The attribute's name in the message does not include its trailing trivia.
     assertParse(
