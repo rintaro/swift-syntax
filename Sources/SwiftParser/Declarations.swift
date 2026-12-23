@@ -1731,6 +1731,23 @@ extension Parser {
     )
   }
 
+  /// After an accessor, attributes or modifiers without an accessor specifier
+  /// are an accessor with the specifier missing, e.g. '@available(*, *)'
+  /// followed by '}'.
+  mutating func parseAccessorIntroducerWithoutSpecifier(afterAccessor: Bool) -> AccessorIntroducer? {
+    guard afterAccessor else {
+      return nil
+    }
+    let hasAttributesOrModifiers = self.withLookahead {
+      $0.consumeAttributeList() || $0.consume(anySequence: AccessorModifier.self) > 0
+    }
+    guard hasAttributesOrModifiers else {
+      return nil
+    }
+    let forcedHandle = TokenConsumptionHandle(spec: .keyword(.get), tokenIsMissing: true)
+    return parseAccessorIntroducer(forcedKind: (.get, forcedHandle))
+  }
+
   /// Parse an accessor.
   mutating func parseAccessorDecl() -> RawAccessorDeclSyntax {
     let forcedHandle = TokenConsumptionHandle(spec: .keyword(.get), tokenIsMissing: true)
@@ -1783,7 +1800,12 @@ extension Parser {
     do {
       var loopProgress = LoopProgressCondition()
       while !self.at(.endOfFile, .rightBrace) && self.hasProgressed(&loopProgress) {
-        guard let introducer = self.parseAccessorIntroducer() else {
+        guard
+          let introducer = self.parseAccessorIntroducer()
+            ?? self.parseAccessorIntroducerWithoutSpecifier(
+              afterAccessor: !elements.isEmpty
+            )
+        else {
           break
         }
 

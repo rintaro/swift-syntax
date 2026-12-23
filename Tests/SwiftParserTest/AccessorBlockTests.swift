@@ -62,4 +62,102 @@ final class AccessorBlockTests: ParserTestCase {
       """
     )
   }
+
+  func testAttributeWithoutAccessorSpecifier() {
+    assertParse(
+      """
+      var x: Int {
+        get { 1 }
+        2️⃣@available(*, unavailable)1️⃣
+      }
+      """,
+      substructure: AccessorDeclSyntax(
+        attributes: [
+          .attribute(
+            AttributeSyntax(
+              attributeName: IdentifierTypeSyntax(name: .identifier("available")),
+              leftParen: .leftParenToken(),
+              arguments: .availability([
+                AvailabilityArgumentSyntax(argument: .token(.binaryOperator("*")), trailingComma: .commaToken()),
+                AvailabilityArgumentSyntax(argument: .token(.keyword(.unavailable))),
+              ]),
+              rightParen: .rightParenToken()
+            )
+          )
+        ],
+        accessorSpecifier: .keyword(.get, presence: .missing)
+      ),
+      substructureAfterMarker: "2️⃣",
+      diagnostics: [
+        DiagnosticSpec(
+          locationMarker: "1️⃣",
+          message: "expected 'get', 'set', 'willSet', or 'didSet' keyword to start an accessor definition"
+        )
+      ]
+    )
+  }
+
+  func testAttributeWithoutNameOrAccessorSpecifier() {
+    assertParse(
+      """
+      var x: Int {
+        set {}
+        @1️⃣
+      }
+      """,
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in attribute", fixIts: ["insert name"]),
+        DiagnosticSpec(
+          message: "expected 'get', 'set', 'willSet', or 'didSet' keyword to start an accessor definition"
+        ),
+      ],
+      fixedSource: """
+        var x: Int {
+          set {}
+          @<#type#>
+        }
+        """
+    )
+  }
+
+  func testModifierWithoutAccessorSpecifier() {
+    assertParse(
+      """
+      var x: Int {
+        get { 1 }
+        2️⃣mutating1️⃣
+      }
+      """,
+      substructure: AccessorDeclSyntax(
+        modifiers: [DeclModifierSyntax(name: .keyword(.mutating))],
+        accessorSpecifier: .keyword(.get, presence: .missing)
+      ),
+      substructureAfterMarker: "2️⃣",
+      diagnostics: [
+        DiagnosticSpec(
+          locationMarker: "1️⃣",
+          message: "expected 'get', 'set', 'willSet', or 'didSet' keyword to start an accessor definition"
+        )
+      ]
+    )
+  }
+
+  func testAttributeBeforeFirstAccessorIsInImplicitGetter() {
+    // Before any accessor, the block is the body of an implicit getter.
+    assertParse(
+      """
+      var x: Int {
+        @available(*, unavailable)1️⃣
+      }
+      """,
+      diagnostics: [
+        DiagnosticSpec(message: "expected declaration after attribute", fixIts: ["insert declaration"])
+      ],
+      fixedSource: """
+        var x: Int {
+          @available(*, unavailable) <#declaration#>
+        }
+        """
+    )
+  }
 }
