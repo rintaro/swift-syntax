@@ -651,7 +651,12 @@ public final class CompletionGrammar: @unchecked Sendable {
       return []
     }
     var result: [Wrapper] = []
-    for wrapperKind in kinds where bases[wrapperKind] == base && rules.kindClasses[wrapperKind] != .foldedOnly {
+    // Wrappers not offered after a blank line.
+    func isOffered(_ wrapperKind: SyntaxKind) -> Bool {
+      !(isAfterBlankLine && rules.notAfterBlankLineWrappers.contains(wrapperKind))
+    }
+    for wrapperKind in kinds
+    where bases[wrapperKind] == base && rules.kindClasses[wrapperKind] != .foldedOnly && isOffered(wrapperKind) {
       guard let slots = layouts[wrapperKind]?.filter({ !$0.isUnexpected }), let firstSlot = slots.first,
         accepts(firstSlot.kind, kind: kind, base: base)
       else {
@@ -671,7 +676,7 @@ public final class CompletionGrammar: @unchecked Sendable {
         result.append(Wrapper(kind: wrapperKind, starters: restricted, slots: rest))
       }
     }
-    if base == .expr {
+    if base == .expr, isOffered(.sequenceExpr) {
       // A sequence expression continues an expression with an operator.
       let starters = rules.sequenceContinuationKinds.reduce(into: Set<CompletionStarter>()) {
         $0.formUnion(first(of: $1, in: context))

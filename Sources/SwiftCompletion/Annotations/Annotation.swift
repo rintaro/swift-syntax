@@ -70,6 +70,10 @@ enum LayoutRule: Sendable {
   /// The slots aren't offered after a blank line, e.g. a trailing closure,
   /// which the parser takes but diagnoses as separated from its callee.
   case notAfterBlankLine(slots: Set<AnySyntaxProperty>)
+  /// The wrappers aren't offered after a blank line, e.g. a sequence
+  /// continuing an expression with an operator, which the parser takes, but
+  /// which is more likely the start of something else.
+  case wrappersNotAfterBlankLine(Set<SyntaxKind>)
   /// The starters are written only at the start of a line.
   case lineStart(Set<CompletionStarter>)
   /// The elements of the collections are separated by a newline or ';'.
@@ -215,6 +219,9 @@ private let generalAnnotations: [Annotation] = [
       MacroExpansionDeclSyntax.layout[.trailingClosure], MacroExpansionDeclSyntax.layout[.additionalTrailingClosures],
     ])
   ),
+  // 'foo()⏎⏎+ 1' continues 'foo()', but after a blank line, an operator is
+  // more likely the start of something else, like a trailing closure.
+  .layout(.wrappersNotAfterBlankLine([.sequenceExpr])),
 ]
 
 // MARK: Compiled annotations
@@ -260,6 +267,7 @@ struct CompiledAnnotations {
   var noTriviaWrappers: Set<SyntaxKind> = []
   var noNewlineStarters: [SyntaxKind: Set<CompletionStarter>] = [:]
   var notAfterBlankLineSlots: Set<AnySyntaxProperty> = []
+  var notAfterBlankLineWrappers: Set<SyntaxKind> = []
   var lineStartStarters: Set<CompletionStarter> = []
   var newlineSeparatedKinds: Set<SyntaxKind> = []
   var wrappedStarterRules: [WrappedStarterRule] = []
@@ -323,6 +331,8 @@ struct CompiledAnnotations {
         }
       case .layout(.notAfterBlankLine(let slots)):
         notAfterBlankLineSlots.formUnion(slots)
+      case .layout(.wrappersNotAfterBlankLine(let wrappers)):
+        notAfterBlankLineWrappers.formUnion(wrappers)
       case .layout(.lineStart(let starters)):
         lineStartStarters.formUnion(starters)
       case .layout(.newlineSeparated(let kinds)):

@@ -135,6 +135,10 @@ extension CompletionGrammar {
         kinds.forEach(checkCollection)
       case .layout(.notAfterBlankLine(let slots)), .layout(.lineEnd(let slots)):
         slots.forEach(check)
+      case .layout(.wrappersNotAfterBlankLine(let wrappers)):
+        for kind in wrappers where !contains(kind) {
+          problems.append("\(kind.syntaxNodeType) isn't a node kind of the grammar")
+        }
       case .layout(.noTriviaBefore), .layout(.noNewlineBefore), .layout(.lineStart):
         break
       case .contextSlots(_, let slots, _):

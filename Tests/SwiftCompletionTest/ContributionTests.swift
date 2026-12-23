@@ -176,6 +176,20 @@ final class ContributionTests: XCTestCase {
     )
   }
 
+  /// After a blank line, an expression isn't continued with an operator,
+  /// which is more likely the start of something else; after a newline, it
+  /// is.
+  func testNoOperatorsAfterBlankLine() throws {
+    func offersOperators(_ source: String) throws -> Bool {
+      try plan(source).contributions.contains {
+        if case .operators = $0.kind { return true }
+        return false
+      }
+    }
+    XCTAssertFalse(try offersOperators("func f() {\n  foo()\n\n  1️⃣\n}"))
+    XCTAssertTrue(try offersOperators("func f() {\n  foo()\n  1️⃣\n}"))
+  }
+
   /// A trailing closure attaches to a call, but not to a literal, a key path,
   /// or a call formed by a trailing closure without an argument list.
   func testTrailingClosureAfter() throws {
