@@ -958,172 +958,218 @@ public struct ExpectationWalker: Sendable {
 
   // MARK: The right spine
 
-  /// The expectations of a node that ends right before the position: its open
-  /// slots after its last present child, its wrappers, and the next element if
-  /// it's in a collection.
+  /// The expectations of a node that ends right before the position.
   private func spineExpectations(_ node: Syntax, boundary: Boundary, context: CompletionContext) -> [Expectation] {
     guard let kind = kind(of: node) else {
       return []
     }
-    var result: [Expectation] = []
+    return trailingSlotExpectations(node, kind: kind, boundary: boundary, context: context)
+      + extensionExpectations(node, kind: kind, boundary: boundary, context: context)
+      + readingExpectations(node, kind: kind, context: context)
+      + operandExpectations(node, kind: kind, context: context)
+      + nextElementExpectations(node, boundary: boundary, context: context)
+  }
 
-    // Open slots after the last child with text.
-    if let slots = slots(of: node), let lastIndex = slots.lastIndex(where: { !$0.isEmpty }) {
-      let trailing = slots[(lastIndex + 1)...].filter { $0.isEmpty && !$0.child.isUnexpected }
-      let starters = starters(of: trailing.map(\.child), in: node, kind: kind, context: context, boundary: boundary)
-      if !starters.isEmpty {
-        let names = trailing.map { grammar.slotName($0.child) }.joined(separator: ", ")
-        result.append(
-          Expectation(
-            kind: .insert,
-            source: "\(grammar.name(of: kind)) after its last child: \(names)",
-            starters: starters,
-            nodeKind: kind,
-            nodeStart: node.position,
-            anchor: .fill(node),
-            witnessSource: .children(trailing.map(\.child), owner: kind),
-            site: site(of: node, at: boundary)
-          )
-        )
-      }
+  /// The open slots of `node` after its last child with text.
+  private func trailingSlotExpectations(
+    _ node: Syntax,
+    kind: SyntaxKind,
+    boundary: Boundary,
+    context: CompletionContext
+  ) -> [Expectation] {
+    guard let slots = slots(of: node), let lastIndex = slots.lastIndex(where: { !$0.isEmpty }) else {
+      return []
     }
+    let trailing = slots[(lastIndex + 1)...].filter { $0.isEmpty && !$0.child.isUnexpected }
+    let starters = starters(of: trailing.map(\.child), in: node, kind: kind, context: context, boundary: boundary)
+    guard !starters.isEmpty else {
+      return []
+    }
+    let names = trailing.map { grammar.slotName($0.child) }.joined(separator: ", ")
+    return [
+      Expectation(
+        kind: .insert,
+        source: "\(grammar.name(of: kind)) after its last child: \(names)",
+        starters: starters,
+        nodeKind: kind,
+        nodeStart: node.position,
+        anchor: .fill(node),
+        witnessSource: .children(trailing.map(\.child), owner: kind),
+        site: site(of: node, at: boundary)
+      )
+    ]
+  }
 
-    // Wrappers, if the slot holding the node accepts a wrapper of the same
-    // base kind, e.g. not for the trailing closure of a call.
-    // A sequence expression isn't wrapped: its last operand is. Nor is an
-    // operator in a sequence, e.g. the '+' of '1 +', which an operand follows.
-    let wrappers =
-      kind != .sequenceExpr && !grammar.rules.sequenceContinuationKinds.contains(kind)
-        && slotAcceptsBase(of: node, kind: kind)
-      ? grammar.wrappers(
-        of: kind,
-        in: context,
-        conditions: holdingConditions(on: node),
-        isAfterBlankLine: boundary.hasBlankLineBefore
-      ) : []
-    // An operand of a sequence expression is continued by the sequence it's
-    // in, not by a sequence expression wrapping it.
-    let enclosingSequence = node.parent.flatMap { $0.kind == .exprList ? $0.parent : nil }
-      .flatMap { $0.kind == .sequenceExpr ? $0 : nil }
-    // An operand on the right spine of a node in a sequence, e.g. the call in
-    // 'try x.f()', which 'try' covers with the rest of the sequence, is
-    // continued by that sequence too.
-    var spineSequence: Syntax? = enclosingSequence
-    if spineSequence == nil {
-      var current = node
-      while let parent = current.parent,
-        parent.lastToken(viewMode: .sourceAccurate)?.id == node.lastToken(viewMode: .sourceAccurate)?.id
-      {
-        if parent.kind == .exprList, let sequence = parent.parent, sequence.kind == .sequenceExpr {
-          spineSequence = sequence
-          break
-        }
-        current = parent
-      }
+  /// The wrappers of `node`, the nodes extending it.
+  private func extensionExpectations(
+    _ node: Syntax,
+    kind: SyntaxKind,
+    boundary: Boundary,
+    context: CompletionContext
+  ) -> [Expectation] {
+    // Only if the slot holding the node accepts a wrapper of the same base
+    // kind, e.g. not for the trailing closure of a call. A sequence
+    // expression isn't wrapped: its last operand is. Nor is an operator in a
+    // sequence, e.g. the '+' of '1 +', which an operand follows.
+    guard kind != .sequenceExpr, !grammar.rules.sequenceContinuationKinds.contains(kind),
+      slotAcceptsBase(of: node, kind: kind)
+    else {
+      return []
     }
+    let wrappers = grammar.wrappers(
+      of: kind,
+      in: context,
+      conditions: holdingConditions(on: node),
+      isAfterBlankLine: boundary.hasBlankLineBefore
+    )
     // An expression whose last child is an expression, e.g. 'try x', 'consume
     // x' or '-x', is an element of a sequence that continues it, 'try x + y',
     // while a postfix suffix binds to its operand, 'try x.y'. So it takes only
     // the sequence, and its operand only the postfix suffixes.
     let endsWithOperand = endsWithExpression(node)
     let isOperand = node.parent.map(endsWithExpression) ?? false
-    for wrapper in wrappers
-    where !(endsWithOperand && wrapper.kind != .sequenceExpr) && !(isOperand && wrapper.kind == .sequenceExpr) {
-      // A wrapper written without trivia before it, e.g. '!' in 'foo!',
-      // replaces whitespace before the position.
-      var replacedRange: Range<AbsolutePosition>? = nil
-      if boundary.hasTriviaBefore && grammar.requiresNoTriviaBefore(wrapper: wrapper.kind) {
-        guard let start = boundary.erasableTriviaStart else {
-          continue
-        }
-        replacedRange = start..<boundary.position
+    return wrappers.filter { wrapper in
+      wrapper.kind == .sequenceExpr ? !isOperand : !endsWithOperand
+    }.compactMap { extensionExpectation(of: node, kind: kind, by: $0, boundary: boundary) }
+  }
+
+  /// The expectation of `node` extended by `wrapper`, if it can be written at
+  /// the position.
+  private func extensionExpectation(
+    of node: Syntax,
+    kind: SyntaxKind,
+    by wrapper: CompletionGrammar.Wrapper,
+    boundary: Boundary
+  ) -> Expectation? {
+    // A wrapper written without trivia before it, e.g. '!' in 'foo!',
+    // replaces whitespace before the position.
+    var replacedRange: Range<AbsolutePosition>? = nil
+    if boundary.hasTriviaBefore && grammar.requiresNoTriviaBefore(wrapper: wrapper.kind) {
+      guard let start = boundary.erasableTriviaStart else {
+        return nil
       }
-      let starters =
-        boundary.hasNewlineBefore
-        ? wrapper.starters.subtracting(grammar.startersRequiringNoNewline(wrapper: wrapper.kind)) : wrapper.starters
-      result.append(
-        Expectation(
-          kind: .extend,
-          source: "\(grammar.name(of: kind)) wrapped by \(grammar.name(of: wrapper.kind))",
-          starters: starters,
-          nodeKind: wrapper.kind,
-          nodeStart: wrapper.kind == .sequenceExpr ? (spineSequence ?? node).position : node.position,
-          anchor: .wrap(node),
-          witnessSource: wrapper.kind == .sequenceExpr
-            ? .sequenceContinuation : .children(wrapper.slots, owner: wrapper.kind),
-          replacedRange: replacedRange
-        )
-      )
+      replacedRange = start..<boundary.position
     }
+    let starters =
+      boundary.hasNewlineBefore
+      ? wrapper.starters.subtracting(grammar.startersRequiringNoNewline(wrapper: wrapper.kind)) : wrapper.starters
+    let isSequence = wrapper.kind == .sequenceExpr
+    return Expectation(
+      kind: .extend,
+      source: "\(grammar.name(of: kind)) wrapped by \(grammar.name(of: wrapper.kind))",
+      starters: starters,
+      nodeKind: wrapper.kind,
+      // A sequence continues the sequence the node is in, if any.
+      nodeStart: isSequence ? (spineSequence(of: node) ?? node).position : node.position,
+      anchor: .wrap(node),
+      witnessSource: isSequence ? .sequenceContinuation : .children(wrapper.slots, owner: wrapper.kind),
+      replacedRange: replacedRange
+    )
+  }
 
-    // Other kinds the node can be read as, e.g. a tuple type as the parameters
-    // of a function type.
-    for reading in grammar.readings(of: kind) {
+  /// The other kinds `node` can be read as, e.g. a tuple type as the
+  /// parameters of a function type.
+  private func readingExpectations(_ node: Syntax, kind: SyntaxKind, context: CompletionContext) -> [Expectation] {
+    grammar.readings(of: kind).map { reading in
       let (starters, _) = grammar.startersOfSequence(reading.slots, owner: reading.kind, in: context, at: .anywhere)
-      result.append(
-        Expectation(
-          kind: .extend,
-          source: "\(grammar.name(of: kind)) read as \(grammar.name(of: reading.kind))",
-          starters: starters,
-          nodeKind: reading.kind,
-          nodeStart: node.position,
-          anchor: .wrap(node),
-          witnessSource: .children(reading.slots, owner: reading.kind)
-        )
+      return Expectation(
+        kind: .extend,
+        source: "\(grammar.name(of: kind)) read as \(grammar.name(of: reading.kind))",
+        starters: starters,
+        nodeKind: reading.kind,
+        nodeStart: node.position,
+        anchor: .wrap(node),
+        witnessSource: .children(reading.slots, owner: reading.kind)
       )
     }
+  }
 
-    // An operator in a sequence expression followed by its operand, e.g. '='
-    // in 'a = |b': text written at the position is the start of the operand,
-    // a type after 'as' and 'is', and an expression after other operators.
-    // Without the operand, the parser adds a missing one, which the walk
-    // handles first.
-    if grammar.rules.sequenceContinuationKinds.contains(kind), let parent = node.parent, parent.kind == .exprList,
+  /// The operand of an operator in a sequence expression, if the operand is
+  /// written, e.g. after '=' in 'a = |b': text written at the position is the
+  /// start of the operand, a type after 'as' and 'is', and an expression after
+  /// other operators. Without the operand, the parser adds a missing one,
+  /// which the walk handles first.
+  private func operandExpectations(_ node: Syntax, kind: SyntaxKind, context: CompletionContext) -> [Expectation] {
+    guard grammar.rules.sequenceContinuationKinds.contains(kind), let parent = node.parent, parent.kind == .exprList,
       let operand = parent.children(viewMode: .sourceAccurate).first(where: { $0.position >= node.endPosition })
-    {
-      let operandKind: GrammarNodeKind =
-        kind == .unresolvedAsExpr || kind == .unresolvedIsExpr ? .base(.type) : .base(.expr)
-      result.append(
-        Expectation(
-          kind: .insert,
-          source: "\(grammar.name(of: kind)) operand at the next token",
-          starters: grammar.first(of: operandKind, in: context),
-          nodeKind: .exprList,
-          nodeStart: parent.position,
-          anchor: .insertBefore(operand),
-          witnessSource: .kind(operandKind)
-        )
-      )
+    else {
+      return []
     }
+    let operandKind: GrammarNodeKind =
+      kind == .unresolvedAsExpr || kind == .unresolvedIsExpr ? .base(.type) : .base(.expr)
+    return [
+      Expectation(
+        kind: .insert,
+        source: "\(grammar.name(of: kind)) operand at the next token",
+        starters: grammar.first(of: operandKind, in: context),
+        nodeKind: .exprList,
+        nodeStart: parent.position,
+        anchor: .insertBefore(operand),
+        witnessSource: .kind(operandKind)
+      )
+    ]
+  }
 
-    // The next element of a collection. Statements and members are separated
-    // by a newline or ';'.
-    if let parent = node.parent, let parentKind = self.kind(of: parent), enclosingSequence == nil,
-      grammar.isCollection(parentKind),
+  /// The next element of the collection `node` is an element of. Statements
+  /// and members are separated by a newline or ';'. Not for an operand of a
+  /// sequence expression, which the sequence continues.
+  private func nextElementExpectations(
+    _ node: Syntax,
+    boundary: Boundary,
+    context: CompletionContext
+  ) -> [Expectation] {
+    guard let parent = node.parent, let parentKind = self.kind(of: parent), grammar.isCollection(parentKind),
+      sequence(withOperand: node) == nil,
       !(grammar.isNewlineSeparated(parentKind) && !boundary.hasNewlineBefore
         && boundary.previous?.tokenKind != .semicolon)
-    {
-      var starters = grammar.elementStarters(of: parentKind, at: .later, in: context)
-      // In a comma-separated collection, the next element needs a comma after
-      // the current one first.
-      if let separator = slots(of: node)?.first(where: { grammar.isTrailingComma($0.child) }),
-        separator.isEmpty
-      {
-        starters = [.token(.comma)]
-      }
-      result.append(
-        Expectation(
-          kind: .insert,
-          source: "\(grammar.name(of: parentKind)) next element",
-          starters: starters,
-          nodeKind: parentKind,
-          nodeStart: parent.position,
-          anchor: .insertAfter(node),
-          witnessSource: .kind(.kind(parentKind))
-        )
-      )
+    else {
+      return []
     }
-    return result
+    var starters = grammar.elementStarters(of: parentKind, at: .later, in: context)
+    // In a comma-separated collection, the next element needs a comma after
+    // the current one first.
+    if let separator = slots(of: node)?.first(where: { grammar.isTrailingComma($0.child) }), separator.isEmpty {
+      starters = [.token(.comma)]
+    }
+    return [
+      Expectation(
+        kind: .insert,
+        source: "\(grammar.name(of: parentKind)) next element",
+        starters: starters,
+        nodeKind: parentKind,
+        nodeStart: parent.position,
+        anchor: .insertAfter(node),
+        witnessSource: .kind(.kind(parentKind))
+      )
+    ]
+  }
+
+  /// The sequence expression `node` is an operand of.
+  private func sequence(withOperand node: Syntax) -> Syntax? {
+    guard let list = node.parent, list.kind == .exprList, let sequence = list.parent, sequence.kind == .sequenceExpr
+    else {
+      return nil
+    }
+    return sequence
+  }
+
+  /// The sequence expression that continues `node`: the one it's an operand
+  /// of, or the one whose last operand it's on the right spine of, e.g. for
+  /// the call in 'try x.f()', which 'try' covers with the rest of the
+  /// sequence.
+  private func spineSequence(of node: Syntax) -> Syntax? {
+    if let sequence = sequence(withOperand: node) {
+      return sequence
+    }
+    let last = node.lastToken(viewMode: .sourceAccurate)?.id
+    var current = node
+    while let parent = current.parent, parent.lastToken(viewMode: .sourceAccurate)?.id == last {
+      if parent.kind == .exprList, let sequence = parent.parent, sequence.kind == .sequenceExpr {
+        return sequence
+      }
+      current = parent
+    }
+    return nil
   }
 
   // MARK: The container
