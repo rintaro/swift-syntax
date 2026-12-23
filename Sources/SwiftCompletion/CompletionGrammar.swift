@@ -205,8 +205,12 @@ func postfixIfConfigBase(of node: Syntax) -> ExprSyntax? {
     current = parent
   }
   // A clause, in the clauses of a '#if', which is the config of a postfix
-  // '#if'.
-  return current.parent?.parent?.parent?.as(PostfixIfConfigExprSyntax.self)?.base
+  // '#if'. A postfix '#if' without a base starts a clause of an outer one,
+  // e.g. in its '#else', and continues its base.
+  guard let postfix = current.parent?.parent?.parent?.as(PostfixIfConfigExprSyntax.self) else {
+    return nil
+  }
+  return postfix.base ?? postfixIfConfigBase(of: Syntax(postfix))
 }
 
 /// Where the starters of a slot are asked for: the slot holding the node with
