@@ -23,7 +23,9 @@
 // - The binding specifiers `_mutating` and `_consuming` of a variable
 //   declaration and of a binding pattern aren't parsed, nor the accessors
 //   `read` and `modify`, which are behind an experimental feature in the
-//   parser but not in the grammar.
+//   parser but not in the grammar. `_borrowing` and `borrowing` bind only in
+//   a matching pattern, and an optional binding is introduced by `let` or
+//   `var`.
 
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
@@ -65,5 +67,22 @@ let declarationAnnotations: [Annotation] = [
     RestrictedSlot(ValueBindingPatternSyntax.layout[.bindingSpecifier]),
     heldBy: nil,
     .excluding([.keyword(._mutating), .keyword(._consuming)])
+  ),
+  // '_borrowing' and 'borrowing' bind only in a matching pattern,
+  // 'case _borrowing x': in 'let (borrowing x)' and 'for borrowing x', they
+  // are names.
+  .restrictedStarters(
+    RestrictedSlot(ValueBindingPatternSyntax.layout[.bindingSpecifier]),
+    heldBy: nil,
+    .excluding([.keyword(._borrowing), .keyword(.borrowing)]),
+    in: .general
+  ),
+  // An optional binding is introduced by 'let' or 'var': in 'if inout x = y',
+  // the parser expects a 'let' before 'inout x', and the underscored
+  // specifiers are names.
+  .restrictedStarters(
+    RestrictedSlot(OptionalBindingConditionSyntax.layout[.bindingSpecifier]),
+    heldBy: nil,
+    .excluding([.keyword(.inout), .keyword(._mutating), .keyword(._borrowing), .keyword(._consuming)])
   ),
 ]

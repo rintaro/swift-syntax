@@ -55,6 +55,19 @@ final class ExpectationWalkerTests: XCTestCase {
     XCTAssertFalse(result.starters.contains("integerLiteral"))
   }
 
+  /// An optional binding is introduced by 'let' or 'var', not by the
+  /// underscored specifiers, and '_borrowing' binds only in a matching
+  /// pattern.
+  func testBindingSpecifiers() {
+    let condition = contributions("func f() {\n  if 1️⃣\n}").starters
+    XCTAssertTrue(condition.isSuperset(of: ["let", "var"]))
+    XCTAssertTrue(condition.isDisjoint(with: ["_mutating", "_borrowing", "_consuming"]), "\(condition)")
+    let pattern = contributions("func f() {\n  let 1️⃣\n}").starters
+    XCTAssertTrue(pattern.isDisjoint(with: ["_borrowing", "borrowing"]), "\(pattern)")
+    let matching = contributions("switch x {\ncase 1️⃣\n}").starters
+    XCTAssertTrue(matching.contains("_borrowing"))
+  }
+
   /// The member name of '.|' followed by a name, which the parser reads as
   /// the member name, has the restrictions of a member access without a
   /// base too: no integer literal.
