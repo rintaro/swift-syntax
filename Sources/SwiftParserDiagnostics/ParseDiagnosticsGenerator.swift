@@ -688,6 +688,24 @@ public class ParseDiagnosticsGenerator: SyntaxAnyVisitor {
     return .visitChildren
   }
 
+  public override func visit(_ node: AccessorDeclSyntax) -> SyntaxVisitorContinueKind {
+    if shouldSkip(node) {
+      return .skipChildren
+    }
+    // Attributes or modifiers without an accessor specifier: which accessor
+    // was meant isn't known, so there's no Fix-It.
+    if node.accessorSpecifier.isMissing && node.unexpectedBetweenModifiersAndAccessorSpecifier == nil
+      && (!node.attributes.isEmpty || !node.modifiers.isEmpty)
+    {
+      addDiagnostic(
+        node.accessorSpecifier,
+        .expectedAccessorSpecifier,
+        handledNodes: [node.accessorSpecifier.id]
+      )
+    }
+    return .visitChildren
+  }
+
   public override func visit(_ node: AccessorEffectSpecifiersSyntax) -> SyntaxVisitorContinueKind {
     return handleEffectSpecifiers(node)
   }

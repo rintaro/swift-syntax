@@ -179,6 +179,9 @@ extension DiagnosticMessage where Self == StaticParserError {
   public static var expectedLeftBraceOrIfAfterElse: Self {
     .init("expected '{' or 'if' after 'else'")
   }
+  public static var expectedAccessorSpecifier: Self {
+    .init("expected 'get', 'set', 'willSet', or 'didSet' keyword to start an accessor definition")
+  }
   public static var expectedBooleanAfterExported: Self {
     .init("expected 'true' or 'false' after 'exported:'")
   }
