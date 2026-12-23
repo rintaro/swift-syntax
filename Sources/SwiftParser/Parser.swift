@@ -960,6 +960,41 @@ extension SyntaxText {
 }
 
 extension Parser {
+  /// Whether what follows the '.' at the current token is the next
+  /// declaration or statement rather than a member name: one starts on the next
+  /// line, e.g. 'var x' or 'return x', and the token after its first token
+  /// can't continue a member access. A member like '.do()', '.if(x)' or
+  /// '.default' followed by ')' is still a member.
+  mutating func isMemberPeriodFollowedByNextLine() -> Bool {
+    precondition(self.at(.period))
+    guard self.peek().isAtStartOfLine else {
+      return false
+    }
+    return self.withLookahead {
+      $0.consumeAnyToken()
+      guard $0.atStartOfDeclaration(allowInitDecl: false) || $0.atStartOfStatement(preferExpr: false) else {
+        return false
+      }
+      let next = $0.peek()
+      guard !next.isAtStartOfLine else {
+        return false
+      }
+      switch next.rawTokenKind {
+      case .identifier, .wildcard, .dollarIdentifier, .integerLiteral, .floatLiteral, .stringQuote,
+        .multilineStringQuote, .rawStringPoundDelimiter, .prefixOperator:
+        return true
+      case .keyword:
+        // Not one that can follow a member access, e.g. '.foo as T'.
+        switch Keyword(next.tokenText) {
+        case .as, .is, .in, .where, .throws, .rethrows: return false
+        default: return true
+        }
+      default:
+        return false
+      }
+    }
+  }
+
   /// Consume a period as part of a member expression/type while handling
   /// extraneous whitespace. Consider the following cases -
   ///   - `<no whitespace>.<no whitespace>`: return the consumed period
@@ -968,6 +1003,8 @@ extension Parser {
   ///     unexpected period (with the extraneous whitespace) and a missing
   ///     period. If there is a newline also set `skipMember` to inform
   ///     callers to not parse any further member names.
+  ///   - `.<newline><declaration or statement>`: return the consumed period
+  ///     and set `skipMember`; see `isMemberPeriodFollowedByNextLine()`.
   mutating func consumeMemberPeriod(
     previousNode: (some RawSyntaxNodeProtocol)?
   ) -> (unexpected: RawUnexpectedNodesSyntax?, period: RawTokenSyntax, skipMemberName: Bool) {
@@ -978,8 +1015,13 @@ extension Parser {
     let afterPeriodWhitespace =
       self.currentToken.trailingTriviaByteLength > 0 || self.peek().leadingTriviaByteLength > 0
     let afterContainsAnyNewline = self.peek().isAtStartOfLine
+    let skipMemberName = self.isMemberPeriodFollowedByNextLine()
 
     let period = self.consumeAnyToken()
+
+    if skipMemberName {
+      return (nil, period, true)
+    }
 
     if beforePeriodWhitespace || !afterPeriodWhitespace {
       // Valid, parse as-is
