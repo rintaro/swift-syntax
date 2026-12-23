@@ -22,6 +22,24 @@ private func boundary(_ markedSource: String) -> Boundary? {
 }
 
 final class BoundaryTests: XCTestCase {
+  /// The missing tokens at the position are the tokens between the present
+  /// tokens around it.
+  func testMissingTokens() throws {
+    let missingExpression = try XCTUnwrap(boundary("let x = 1️⃣"))
+    XCTAssertEqual(missingExpression.missingTokens.map(\.tokenKind), [.identifier("<#expression#>")])
+    XCTAssertTrue(missingExpression.missingTokens.allSatisfy { $0.presence == .missing })
+
+    let missingParen = try XCTUnwrap(boundary("foo(bar()1️⃣"))
+    XCTAssertEqual(missingParen.missingTokens.map(\.tokenKind), [.rightParen])
+
+    let none = try XCTUnwrap(boundary("foo(1️⃣)"))
+    XCTAssertEqual(none.missingTokens.count, 0)
+
+    let startOfFile = try XCTUnwrap(boundary("1️⃣foo"))
+    XCTAssertNil(startOfFile.previous)
+    XCTAssertEqual(startOfFile.missingTokens.count, 0)
+  }
+
   /// The trivia before the position is the part of the trivia between the
   /// tokens around it that comes before it.
   func testTriviaBeforeThePosition() throws {

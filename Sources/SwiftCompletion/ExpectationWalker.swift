@@ -95,6 +95,10 @@ public struct Boundary {
   public let previous: TokenSyntax?
   /// The first present token that ends after the position.
   public let next: TokenSyntax
+  /// The missing tokens between `previous` and `next`, which the parser added
+  /// at the position, in the order of the tree; from the start of the file if
+  /// no token is before the position.
+  public let missingTokens: [TokenSyntax]
   /// Whether there is trivia between `previous` and the position.
   public let hasTriviaBefore: Bool
   /// Whether that trivia contains a newline.
@@ -140,6 +144,15 @@ public struct Boundary {
     }
     self.next = next
     self.previous = next.previousToken(viewMode: .sourceAccurate)
+    // Only missing tokens are between them: `previous` and `next` are present
+    // tokens next to each other in the source.
+    var missingTokens: [TokenSyntax] = []
+    var token = previous?.nextToken(viewMode: .all) ?? tree.firstToken(viewMode: .all)
+    while let current = token, current.id != next.id {
+      missingTokens.append(current)
+      token = current.nextToken(viewMode: .all)
+    }
+    self.missingTokens = missingTokens
     self.hasTriviaBefore = offset > (previous?.endPositionBeforeTrailingTrivia ?? tree.position)
     // The newlines before the position, in the trivia between the tokens: the
     // previous token's trailing trivia, which only has newlines in multiline
@@ -317,18 +330,7 @@ public struct ExpectationWalker: Sendable {
   /// delimiters, e.g. the ')' of 'foo(bar()|'.
   private func isOnlyClosingDelimiterMissing(_ boundary: Boundary) -> Bool {
     let closing: Set<TokenKind> = [.rightParen, .rightSquare, .rightBrace, .rightAngle]
-    var token = boundary.previous?.nextToken(viewMode: .all)
-    var found = false
-    while let current = token, current.id != boundary.next.id {
-      if current.presence == .missing {
-        guard closing.contains(current.tokenKind) else {
-          return false
-        }
-        found = true
-      }
-      token = current.nextToken(viewMode: .all)
-    }
-    return found
+    return !boundary.missingTokens.isEmpty && boundary.missingTokens.allSatisfy { closing.contains($0.tokenKind) }
   }
 
   /// Whether `node` is an expression whose last child with text is an
@@ -626,12 +628,8 @@ public struct ExpectationWalker: Sendable {
   /// between the tokens around the position, which is in the slot being
   /// written, or the innermost node containing both tokens.
   private func contextNode(_ boundary: Boundary) -> Syntax {
-    var token = boundary.previous?.nextToken(viewMode: .all) ?? boundary.next.root.firstToken(viewMode: .all)
-    while let current = token, current.id != boundary.next.id {
-      if current.presence == .missing {
-        return Syntax(current)
-      }
-      token = current.nextToken(viewMode: .all)
+    if let missing = boundary.missingTokens.first {
+      return Syntax(missing)
     }
     guard let previous = boundary.previous else {
       return Syntax(boundary.next)
@@ -859,16 +857,14 @@ public struct ExpectationWalker: Sendable {
   }
 
   private func missingExpectations(_ boundary: Boundary, context: CompletionContext) -> [Expectation] {
-    var token = boundary.previous?.nextToken(viewMode: .all) ?? boundary.next.root.firstToken(viewMode: .all)
     var result: [Expectation] = []
-    while let current = token, current.id != boundary.next.id {
+    var remaining = boundary.missingTokens[...]
+    while let current = remaining.popFirst() {
       // The parser's recovery can put a present token in unexpected nodes and
       // add a missing token of the same kind after them, e.g. the '.' of 'foo.'
       // at the end of a line. The token is already written.
-      guard current.presence == .missing, !isRecoveredTwin(current, boundary: boundary),
-        let parent = current.parent, let kind = kind(of: parent)
+      guard !isRecoveredTwin(current, boundary: boundary), let parent = current.parent, let kind = kind(of: parent)
       else {
-        token = current.nextToken(viewMode: .all)
         continue
       }
       if let base = grammar.base(of: kind), grammar.rules.missingKinds.contains(kind) {
@@ -884,7 +880,8 @@ public struct ExpectationWalker: Sendable {
       guard let element = omittableMissingElement(containing: current) else {
         break
       }
-      token = element.lastToken(viewMode: .all)?.nextToken(viewMode: .all)
+      let inElement = Set(element.tokens(viewMode: .all).map(\.id))
+      remaining = remaining.drop { inElement.contains($0.id) }
     }
     return result
   }
