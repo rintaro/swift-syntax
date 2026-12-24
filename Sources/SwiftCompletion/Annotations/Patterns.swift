@@ -53,7 +53,41 @@ let patternAnnotations: [Annotation] = [
   .restrictedStarters(
     RestrictedSlot(IdentifierPatternSyntax.layout[.identifier]),
     heldBy: nil,
-    .excluding([.keyword(.`self`), .keyword(.`init`), .keyword(.`deinit`), .keyword(.`subscript`)]),
+    .excluding([.keyword(.`self`), .keyword(.`init`)]),
     in: .general
+  ),
+  // Nor ever 'deinit' or 'subscript', which start declarations.
+  .restrictedStarters(
+    RestrictedSlot(IdentifierPatternSyntax.layout[.identifier]),
+    heldBy: nil,
+    .excluding([.keyword(.`deinit`), .keyword(.`subscript`)])
+  ),
+  // Right after 'case', 'catch', 'let' in a pattern or 'if let', '@' starts a
+  // declaration: an attribute doesn't start the pattern.
+  .restrictedStarters(
+    RestrictedSlot(SwitchCaseItemSyntax.layout[.pattern]),
+    heldBy: nil,
+    .excluding([.token(.atSign)])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(MatchingPatternConditionSyntax.layout[.pattern]),
+    heldBy: nil,
+    .excluding([.token(.atSign)])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(ValueBindingPatternSyntax.layout[.pattern]),
+    heldBy: nil,
+    .excluding([.token(.atSign)])
+  ),
+  // After 'catch', '{' is the body, as after 'if'.
+  .restrictedStarters(
+    RestrictedSlot(CatchItemSyntax.layout[.pattern]),
+    heldBy: nil,
+    .excluding([.token(.atSign), .token(.leftBrace)])
+  ),
+  .restrictedStarters(
+    RestrictedSlot(OptionalBindingConditionSyntax.layout[.pattern]),
+    heldBy: nil,
+    .excluding([.token(.atSign)])
   ),
 ]
