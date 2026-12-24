@@ -172,7 +172,7 @@ func runTestExpectations(files: [String]) throws {
       let memberKeywords: [Family] = ["Type", "Protocol", "self", "init"].map { .keyword($0) }
       for contribution in plan.contributions {
         switch contribution.kind {
-        case .lookup(.moduleReference):
+        case .lookup(.moduleReference), .lookup(.moduleSelectorReference):
           offered.formUnion([.module, .reference])
         case .lookup(.attributeName), .lookup(.platformName):
           offered.formUnion([.attribute, .reference])

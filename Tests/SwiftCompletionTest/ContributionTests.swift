@@ -264,7 +264,7 @@ final class ContributionTests: XCTestCase {
     let kinds = try plan("func f() {\n  1️⃣\n}").contributions.map(\.kind)
     XCTAssertEqual(
       kinds,
-      [.lookup(.valueReference), .lookup(.typeReference), .lookup(.moduleReference), .implicitMembers]
+      [.lookup(.valueReference), .lookup(.moduleSelectorReference), .implicitMembers]
     )
   }
 
@@ -373,5 +373,19 @@ final class ContributionTests: XCTestCase {
       try plan("struct S {\n  @1️⃣\n  func f() {}\n}").contributions.contains { $0.kind == .lookup(.attributeName) }
     )
     XCTAssertTrue(try plan("import 1️⃣").contributions.contains { $0.kind == .lookup(.moduleReference) })
+  }
+
+  /// A name at the start of an expression is a value, possibly after a module
+  /// selector, while after 'as' it's a type.
+  func testNameRoleInExpressionAndTypeOperand() throws {
+    let expression = try plan("func f() {\n  _ = 1️⃣\n}").contributions.map(\.kind)
+    XCTAssertTrue(expression.contains(.lookup(.valueReference)))
+    XCTAssertTrue(expression.contains(.lookup(.moduleSelectorReference)))
+    XCTAssertFalse(expression.contains(.lookup(.typeReference)))
+    XCTAssertFalse(expression.contains(.lookup(.moduleReference)))
+
+    let typeOperand = try plan("func f() {\n  _ = x as 1️⃣\n}").contributions.map(\.kind)
+    XCTAssertTrue(typeOperand.contains(.lookup(.typeReference)))
+    XCTAssertFalse(typeOperand.contains(.lookup(.valueReference)))
   }
 }

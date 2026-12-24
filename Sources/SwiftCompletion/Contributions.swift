@@ -110,7 +110,8 @@
 
     /// The roles of lookups, in the order they're declared in.
     private static let lookupRoles: [IdentifierRole] = [
-      .valueReference, .typeReference, .attributeName, .macroReference, .moduleReference, .statementLabelReference,
+      .valueReference, .typeReference, .attributeName, .macroReference, .moduleReference, .moduleSelectorReference,
+      .statementLabelReference,
       .precedenceGroupReference, .parameterReference, .platformName,
     ]
 
@@ -255,6 +256,7 @@ extension ExpectationWalker {
           }
           switch role {
           case .valueReference, .typeReference, .attributeName, .macroReference, .moduleReference,
+            .moduleSelectorReference,
             .precedenceGroupReference, .statementLabelReference, .parameterReference, .platformName:
             add(.lookup(role), anchor)
           case .memberReference:

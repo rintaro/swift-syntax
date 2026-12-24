@@ -33,13 +33,16 @@
 let expressionAnnotations: [Annotation] = [
   // In an expression, the parser doesn't start a type with a specifier, e.g.
   // 'sending x' is two identifiers, except after 'as' and 'is', where it
-  // parses a type.
+  // parses a type. Nor with a name, 'Foo', 'Self' or 'Swift::Foo', which is a
+  // name reference expression.
   .restrictedStarters(
     RestrictedSlot(TypeExprSyntax.layout[.type]),
     heldBy: nil,
     .excluding([
       .keyword(.sending), .keyword(.borrowing), .keyword(.consuming), .keyword(.isolated), .keyword(.nonisolated),
       .keyword(._const), .keyword(.__owned), .keyword(.__shared),
+      .identifier(IdentifierTypeSyntax.layout[.name]), .keyword(.Self),
+      .identifier(ModuleSelectorSyntax.layout[.moduleName]),
     ]),
     unless: .typeOperand
   ),

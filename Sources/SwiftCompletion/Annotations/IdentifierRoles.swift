@@ -38,8 +38,11 @@
   case attributeName
   /// Freestanding macros.
   case macroReference
-  /// Modules.
+  /// Modules to import, e.g. in an import path or `canImport`.
   case moduleReference
+  /// Imported modules, which qualify the name after them, e.g. 'Swift' in
+  /// 'Swift::print'.
+  case moduleSelectorReference
   /// Declarations of the module before it in an import with a kind, e.g.
   /// 'bar' in 'import func Foo.bar' or 'import func Foo::bar'.
   case importedDeclarationReference
@@ -74,6 +77,7 @@
     case .attributeName: return "attribute name"
     case .macroReference: return "macro reference"
     case .moduleReference: return "module reference"
+    case .moduleSelectorReference: return "module selector reference"
     case .importedDeclarationReference: return "imported declaration reference"
     case .argumentLabel: return "argument label"
     case .trailingClosureLabel: return "trailing closure label"
@@ -118,8 +122,9 @@ let identifierRoleAnnotations: [Annotation] = [
   .identifierRole(MemberTypeSyntax.layout[.name], .memberTypeReference),
 
   // Other references.
-  // 'Swift::Int', 'import Swift', 'canImport(Swift)'.
-  .identifierRole(ModuleSelectorSyntax.layout[.moduleName], .moduleReference),
+  // 'Swift::Int', an imported module qualifying the name after it.
+  .identifierRole(ModuleSelectorSyntax.layout[.moduleName], .moduleSelectorReference),
+  // 'import Swift', 'canImport(Swift)', a module to import.
   .identifierRole(ImportPathComponentSyntax.layout[.name], .moduleReference),
   // After the module of an import with a kind, a declaration of the module.
   .identifierRole(ImportPathComponentSyntax.layout[.name], .importedDeclarationReference, when: .importedDeclaration),
