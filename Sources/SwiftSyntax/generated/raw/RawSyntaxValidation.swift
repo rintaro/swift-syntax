@@ -1559,13 +1559,7 @@ func validateLayout(layout: RawLayoutChildren, as kind: SyntaxKind) {
   func validateIdentifierPatternSyntax(kind: SyntaxKind, layout: RawLayoutChildren) {
     assert(layout.count == 3)
     assertNoError(kind, 0, verify(layout[0], as: UnexpectedNodesSyntax?.self, isKindOf: UnexpectedNodesSyntax.isKindOf))
-    assertNoError(kind, 1, verify(layout[1], as: TokenSyntax.self, tokenChoices: [
-      .tokenKind(.identifier),
-      .keyword("self"),
-      .keyword("init"),
-      .keyword("deinit"),
-      .keyword("subscript")
-    ]))
+    assertNoError(kind, 1, verify(layout[1], as: TokenSyntax.self, tokenChoices: [.tokenKind(.identifier), .keyword("self"), .keyword("init")]))
     assertNoError(kind, 2, verify(layout[2], as: UnexpectedNodesSyntax?.self, isKindOf: UnexpectedNodesSyntax.isKindOf))
   }
   func validateIdentifierTypeSyntax(kind: SyntaxKind, layout: RawLayoutChildren) {

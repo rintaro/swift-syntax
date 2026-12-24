@@ -62,8 +62,6 @@ public let PATTERN_NODES: [Node] = [
             .token(.identifier),
             .keyword(.self),
             .keyword(.`init`),
-            .keyword(.`deinit`),
-            .keyword(.`subscript`),
           ]
         )
       )
