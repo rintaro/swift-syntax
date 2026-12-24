@@ -1721,7 +1721,7 @@ extension CompletionGrammar {
         .unexpected,
         GrammarSlot(MemberTypeSyntax.layout[.moduleSelector], .node(.kind(.moduleSelector)), optional: true),
         .unexpected,
-        GrammarSlot(MemberTypeSyntax.layout[.name], .token([.token(.identifier), .keyword(.self)])),
+        GrammarSlot(MemberTypeSyntax.layout[.name], .token([.token(.identifier)])),
         .unexpected,
         GrammarSlot(MemberTypeSyntax.layout[.genericArgumentClause], .node(.kind(.genericArgumentClause)), optional: true),
         .unexpected

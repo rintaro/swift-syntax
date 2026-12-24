@@ -2071,7 +2071,7 @@ func validateLayout(layout: RawLayoutChildren, as kind: SyntaxKind) {
     assertNoError(kind, 4, verify(layout[4], as: UnexpectedNodesSyntax?.self, isKindOf: UnexpectedNodesSyntax.isKindOf))
     assertNoError(kind, 5, verify(layout[5], as: ModuleSelectorSyntax?.self, isKindOf: ModuleSelectorSyntax.isKindOf))
     assertNoError(kind, 6, verify(layout[6], as: UnexpectedNodesSyntax?.self, isKindOf: UnexpectedNodesSyntax.isKindOf))
-    assertNoError(kind, 7, verify(layout[7], as: TokenSyntax.self, tokenChoices: [.tokenKind(.identifier), .keyword("self")]))
+    assertNoError(kind, 7, verify(layout[7], as: TokenSyntax.self, tokenChoices: [.tokenKind(.identifier)]))
     assertNoError(kind, 8, verify(layout[8], as: UnexpectedNodesSyntax?.self, isKindOf: UnexpectedNodesSyntax.isKindOf))
     assertNoError(kind, 9, verify(layout[9], as: GenericArgumentClauseSyntax?.self, isKindOf: GenericArgumentClauseSyntax.isKindOf))
     assertNoError(kind, 10, verify(layout[10], as: UnexpectedNodesSyntax?.self, isKindOf: UnexpectedNodesSyntax.isKindOf))
