@@ -20,7 +20,7 @@
 
 /// Where in the tree text written at the position goes, and how the compiler
 /// puts a hole there.
-public enum CompletionAnchor: Hashable, CustomStringConvertible {
+@_spi(Experimental) public enum CompletionAnchor: Hashable, CustomStringConvertible {
   /// Fill the empty slots of the node at the position, e.g. the arguments of
   /// the call in 'foo(|)'.
   case fill(Syntax)
@@ -56,7 +56,7 @@ public enum CompletionAnchor: Hashable, CustomStringConvertible {
 }
 
 /// A semantic contribution: what it looks up, and where.
-public struct Contribution: Hashable, CustomStringConvertible {
+@_spi(Experimental) public struct Contribution: Hashable, CustomStringConvertible {
   public enum Kind: Hashable, CustomStringConvertible {
     /// Declarations found by unqualified lookup of a reference role: values,
     /// types, macros, attributes, modules, precedence groups, statement
@@ -145,7 +145,7 @@ public struct Contribution: Hashable, CustomStringConvertible {
 
 /// A keyword or token to offer, and the text before the position it replaces.
 @_spi(RawSyntax)
-public struct PlannedStarter: Hashable, CustomStringConvertible {
+@_spi(Experimental) public struct PlannedStarter: Hashable, CustomStringConvertible {
   public let starter: CompletionStarter
   /// The text before the position the starter replaces, e.g. '#' for '#if';
   /// `nil` if it's inserted at the position.
@@ -160,12 +160,12 @@ private func describeReplacement(_ range: Range<AbsolutePosition>?) -> String {
 
 /// What completion offers at a position: the keywords, the other tokens worth
 /// offering, and the semantic contributions with their anchors.
-public struct CompletionPlan {
+@_spi(Experimental) public struct CompletionPlan {
   /// Keywords and directives, e.g. `func` and `#if`.
-  @_spi(RawSyntax) public var keywords: Set<PlannedStarter> = []
+  public var keywords: Set<PlannedStarter> = []
   /// Other tokens that continue the expression before the position, e.g. '!'
   /// and '?'.
-  @_spi(RawSyntax) public var tokens: Set<PlannedStarter> = []
+  public var tokens: Set<PlannedStarter> = []
   public var contributions: [Contribution] = []
 }
 

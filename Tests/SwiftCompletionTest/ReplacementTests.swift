@@ -15,7 +15,7 @@ import SwiftParser
 import XCTest
 import _SwiftSyntaxTestSupport
 
-@_spi(RawSyntax) @testable import SwiftCompletion
+@_spi(Experimental) @testable import SwiftCompletion
 
 /// The walk and the plan at the position marked `1️⃣`.
 private func walk(_ markedSource: String) throws -> (expectations: [Expectation], plan: CompletionPlan) {

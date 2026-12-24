@@ -10,7 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-import SwiftCompletion
+@_spi(Experimental) import SwiftCompletion
 import SwiftParser
 import SwiftSyntax
 import XCTest

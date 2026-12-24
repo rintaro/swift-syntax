@@ -21,7 +21,7 @@
 // MARK: The grammar
 
 /// A base kind of syntax nodes, which `SyntaxKind` has no case for.
-public enum GrammarBase: Hashable, Sendable {
+@_spi(Experimental) public enum GrammarBase: Hashable, Sendable {
   case decl
   case expr
   case pattern
@@ -44,7 +44,7 @@ public enum GrammarBase: Hashable, Sendable {
 }
 
 /// A node kind a slot accepts: a node kind, or any node of a base kind.
-public enum GrammarNodeKind: Hashable, Sendable, CustomStringConvertible {
+@_spi(Experimental) public enum GrammarNodeKind: Hashable, Sendable, CustomStringConvertible {
   case kind(SyntaxKind)
   case base(GrammarBase)
 
@@ -58,7 +58,7 @@ public enum GrammarNodeKind: Hashable, Sendable, CustomStringConvertible {
 
 /// A token choice of a slot.
 @_spi(RawSyntax)
-public enum GrammarToken: Hashable, Sendable {
+@_spi(Experimental) public enum GrammarToken: Hashable, Sendable {
   case keyword(Keyword)
   case token(RawTokenKind)
 }
@@ -108,7 +108,7 @@ struct GrammarSlot: Sendable {
 /// Something that can start a node: a keyword, another token, or an
 /// identifier in a specific slot, whose role decides what completion offers.
 @_spi(RawSyntax)
-public enum CompletionStarter: Hashable, Sendable, CustomStringConvertible {
+@_spi(Experimental) public enum CompletionStarter: Hashable, Sendable, CustomStringConvertible {
   case keyword(Keyword)
   case token(RawTokenKind)
   case identifier(AnySyntaxProperty)
@@ -127,7 +127,7 @@ public enum CompletionStarter: Hashable, Sendable, CustomStringConvertible {
 
 /// A context that changes which node kinds can start a node of their base
 /// kind. Each context has its own FIRST table.
-public enum CompletionContext: Int, CaseIterable, Sendable {
+@_spi(Experimental) public enum CompletionContext: Int, CaseIterable, Sendable {
   /// Anywhere not in a more specific context.
   case general
   /// A matching pattern, e.g. after 'case'.
@@ -137,7 +137,7 @@ public enum CompletionContext: Int, CaseIterable, Sendable {
 /// A condition on a node in the tree, for annotations that depend on more than
 /// a slot. For the starters of a slot, it's checked on the node with the slot
 /// and on the node holding it.
-public enum CompletionCondition: CaseIterable, Sendable {
+@_spi(Experimental) public enum CompletionCondition: CaseIterable, Sendable {
   /// A member access without a base, e.g. '.foo'.
   case memberAccessWithoutBase
   /// A 'for' statement with 'case'.
@@ -301,7 +301,7 @@ enum ElementPosition {
 
 // MARK: CompletionGrammar
 
-public final class CompletionGrammar: @unchecked Sendable {
+@_spi(Experimental) public final class CompletionGrammar: @unchecked Sendable {
   public static let shared = CompletionGrammar()
 
   /// The annotations, compiled.

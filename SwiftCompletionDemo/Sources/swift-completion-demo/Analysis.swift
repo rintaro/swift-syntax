@@ -15,7 +15,7 @@
 // UTF-16 `NSRange`s.
 
 import Foundation
-@_spi(RawSyntax) import SwiftCompletion
+@_spi(Experimental) import SwiftCompletion
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
 

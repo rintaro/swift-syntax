@@ -125,7 +125,8 @@ private let matchingDelimiters: [String: String] = ["(": ")", "[": "]", "<": ">"
 @_spi(Testing)
 public final class WitnessGenerator {
   /// The number of witness variants: the most alternatives of a witness.
-  public static let variantCount = additionalStarterWitnesses.values.flatMap(\.values).map(\.count).max() ?? 1
+  public static let variantCount =
+    additionalStarterWitnesses.values.flatMap(\.values).map(\.count).max() ?? 1
 
   let grammar: CompletionGrammar
   /// Witnesses are generated with all kinds: the oracle checks a witness in
@@ -376,7 +377,9 @@ public final class WitnessGenerator {
   /// starter can be written at a position: its shortest witnesses beginning
   /// nodes of any kind, and its representative. The identifier starters of
   /// all slots are one, since written text is just an identifier.
-  public func recallCandidates() -> [(name: String, starter: CompletionStarter, sentences: [String])] {
+  public func recallCandidates() -> [(
+    name: String, starter: CompletionStarter, sentences: [String]
+  )] {
     func probeName(_ starter: CompletionStarter) -> String {
       if case .identifier = starter {
         return "identifier"

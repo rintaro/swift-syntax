@@ -17,7 +17,7 @@
 import SwiftParser
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
-public struct Expectation {
+@_spi(Experimental) public struct Expectation {
   public enum Kind: String {
     /// A new node in an open slot of a node containing the position.
     case insert
@@ -30,7 +30,7 @@ public struct Expectation {
   public let kind: Kind
   /// Where the expectation comes from, e.g. 'FunctionCallExprSyntax.additionalTrailingClosures'.
   public let source: String
-  @_spi(RawSyntax) public internal(set) var starters: Set<CompletionStarter>
+  public internal(set) var starters: Set<CompletionStarter>
   /// The node a starter written at the position becomes part of: the node with
   /// the open slot, the collection, the wrapper, or the parent of the missing
   /// node.
@@ -90,7 +90,7 @@ enum WitnessSource {
 }
 
 /// The tokens around the position.
-public struct Boundary {
+@_spi(Experimental) public struct Boundary {
   /// The last present token that ends at or before the position.
   public let previous: TokenSyntax?
   /// The first present token that ends after the position.
@@ -207,7 +207,7 @@ private struct Slot {
 /// The walk from a position to the expectations at it. It keeps no state of
 /// a walk: the context of each phase comes from its node, and the layout from
 /// the boundary, so one walker can walk any positions, also concurrently.
-public struct ExpectationWalker: Sendable {
+@_spi(Experimental) public struct ExpectationWalker: Sendable {
   let grammar: CompletionGrammar
 
   public init(grammar: CompletionGrammar = .shared) {
@@ -505,7 +505,7 @@ public struct ExpectationWalker: Sendable {
   /// node is the node with the expectation's slots, or a node one of those
   /// slots holds, e.g. the name reference in the member name slot of a member
   /// access.
-  @_spi(RawSyntax) public func role(of starter: CompletionStarter, in expectation: Expectation) -> IdentifierRole? {
+  public func role(of starter: CompletionStarter, in expectation: Expectation) -> IdentifierRole? {
     guard case .identifier(let property) = starter, let owner = grammar.position(of: property)?.kind else {
       return nil
     }

@@ -13,7 +13,7 @@
 @_spi(RawSyntax) import SwiftSyntax
 import XCTest
 
-@_spi(RawSyntax) @testable import SwiftCompletion
+@_spi(Experimental) @testable import SwiftCompletion
 
 final class AnnotationTests: XCTestCase {
   /// The annotations agree with the grammar: what they exclude, select or

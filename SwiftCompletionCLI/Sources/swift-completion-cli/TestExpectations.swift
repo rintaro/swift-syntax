@@ -27,7 +27,7 @@
 // not a score.
 
 import Foundation
-@_spi(RawSyntax) @_spi(Testing) import SwiftCompletion
+@_spi(Experimental) @_spi(Testing) import SwiftCompletion
 import SwiftParser
 @_spi(RawSyntax) import SwiftSyntax
 

@@ -21,7 +21,7 @@
 
 @_spi(Compiler) @_spi(ExperimentalLanguageFeatures) @_spi(RawSyntax) import SwiftSyntax
 
-public enum IdentifierRole: Hashable, Sendable, CustomStringConvertible {
+@_spi(Experimental) public enum IdentifierRole: Hashable, Sendable, CustomStringConvertible {
   /// Values found by unqualified lookup: locals, members of `self`, globals.
   case valueReference
   /// Members of the type of the base.
