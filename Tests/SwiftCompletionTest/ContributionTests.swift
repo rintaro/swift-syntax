@@ -375,6 +375,22 @@ final class ContributionTests: XCTestCase {
     XCTAssertTrue(try plan("import 1️⃣").contributions.contains { $0.kind == .lookup(.moduleReference) })
   }
 
+  /// A lookup finds the declarations of its role at the position, so a plan
+  /// has one lookup of each role, even where readings of the parser's
+  /// recovery have the role at different anchors.
+  func testOneLookupOfEachRole() throws {
+    for source in ["func f<T>() where 1️⃣ {}", "func f() {\n  if #available(1️⃣) {}\n}"] {
+      var roles: [IdentifierRole] = []
+      for contribution in try plan(source).contributions {
+        if case .lookup(let role) = contribution.kind {
+          roles.append(role)
+        }
+      }
+      XCTAssertFalse(roles.isEmpty, source)
+      XCTAssertEqual(roles.count, Set(roles).count, source)
+    }
+  }
+
   /// A name at the start of an expression is a value, possibly after a module
   /// selector, while after 'as' it's a type.
   func testNameRoleInExpressionAndTypeOperand() throws {

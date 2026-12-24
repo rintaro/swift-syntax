@@ -159,6 +159,13 @@ private func describeReplacement(_ range: Range<AbsolutePosition>?) -> String {
   range.map { " (replace \($0.upperBound.utf8Offset - $0.lowerBound.utf8Offset))" } ?? ""
 }
 
+/// A role looked up, and the text before the position that its results
+/// replace.
+private struct LookedUpRole: Hashable {
+  let role: IdentifierRole
+  let replacedRange: Range<AbsolutePosition>?
+}
+
 /// What completion offers at a position: the keywords, the other tokens worth
 /// offering, and the semantic contributions with their anchors.
 @_spi(Experimental) public struct CompletionPlan {
@@ -167,6 +174,7 @@ private func describeReplacement(_ range: Range<AbsolutePosition>?) -> String {
   /// Other tokens that continue the expression before the position, e.g. '!'
   /// and '?'.
   public var tokens: Set<PlannedStarter> = []
+  /// The semantic contributions, with one lookup of each role.
   public var contributions: [Contribution] = []
 }
 
@@ -182,13 +190,26 @@ extension ExpectationWalker {
   /// and those of one expectation in the order of their kinds (see
   /// `Contribution.Kind.rank`), so the order doesn't depend on the order of
   /// the starters in a set.
+  ///
+  /// A lookup finds the declarations of its role at the position, whatever
+  /// its anchor, so the plan has one lookup of each role, with the anchor of
+  /// the first expectation that has it. Expectations of different readings
+  /// can have the same role at different anchors, e.g. at 'where |', filling
+  /// the missing type of the same-type requirement the parser recovered, and
+  /// replacing the requirement with a conformance requirement.
   public func plan(for expectations: [Expectation]) -> CompletionPlan {
     var plan = CompletionPlan()
     var seen = Set<Contribution>()
+    var lookedUp = Set<LookedUpRole>()
     var replacedRange: Range<AbsolutePosition>? = nil
     // The contributions of the expectation being planned.
     var contributions: [Contribution] = []
     func add(_ kind: Contribution.Kind, _ anchor: CompletionAnchor) {
+      if case .lookup(let role) = kind,
+        !lookedUp.insert(LookedUpRole(role: role, replacedRange: replacedRange)).inserted
+      {
+        return
+      }
       let contribution = Contribution(kind: kind, anchor: anchor, replacedRange: replacedRange)
       if seen.insert(contribution).inserted {
         contributions.append(contribution)
