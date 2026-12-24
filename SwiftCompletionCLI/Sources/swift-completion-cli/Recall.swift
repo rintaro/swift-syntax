@@ -116,6 +116,24 @@ private func isAccepted(
       }
       missing = current.nextToken(viewMode: .all)
     }
+    // The written text doesn't change what a complete construct before it
+    // is, e.g. '"a"' after 'MyStruct<U>' makes '<' and '>' comparison
+    // operators, and ' x' after 'copy' makes it a keyword. A compound name
+    // becoming a call, 'f(x:' followed by a value, a tuple type becoming the
+    // parameters of a function type, '()' followed by '->', and a '&' alone
+    // becoming an inout argument, '&' followed by a name, are extensions.
+    let original = parsed.tree.token(at: insertion).flatMap {
+      $0.endPositionBeforeTrailingTrivia <= insertion ? $0 : $0.previousToken(viewMode: .sourceAccurate)
+    }
+    let extensions: Set<[SyntaxKind]> = [
+      [.declNameArgument, .labeledExpr], [.tupleType, .functionType], [.binaryOperatorExpr, .inOutExpr],
+    ]
+    if let original, let originalParent = original.parent, let newParent = previous.parent,
+      originalParent.kind != .unexpectedNodes, !originalParent.hasMissingTokens(),
+      originalParent.kind != newParent.kind, !extensions.contains([originalParent.kind, newParent.kind])
+    {
+      return false
+    }
   }
   return errorCount(tree) <= baseline
 }
@@ -123,6 +141,13 @@ private func isAccepted(
 private struct MissGroup {
   var count = 0
   var examples: [String] = []
+}
+
+extension Syntax {
+  /// Whether a token in the node is missing, i.e. the node is incomplete.
+  fileprivate func hasMissingTokens() -> Bool {
+    return self.tokens(viewMode: .all).contains { $0.presence == .missing }
+  }
 }
 
 /// A position to measure: the top-level statement around a marker, parsed.
