@@ -254,10 +254,18 @@ final class TypeTests: ParserTestCase {
     )
   }
 
+  /// 'self' names no member type: after '.' in a type, it's an identifier,
+  /// like the other keywords there, as in the C++ parser. 'X.self' is a
+  /// member access expression.
   func testNestedLowercaseSelf() {
     assertParse(
       "let a: Foo.1️⃣self",
-      substructure: Syntax(TokenSyntax.keyword(.`self`)),
+      substructure: Syntax(TokenSyntax.identifier("self")),
+      substructureAfterMarker: "1️⃣"
+    )
+    assertParse(
+      "_ = any P.1️⃣self",
+      substructure: Syntax(TokenSyntax.identifier("self")),
       substructureAfterMarker: "1️⃣"
     )
   }

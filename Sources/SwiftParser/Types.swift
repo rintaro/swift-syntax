@@ -566,9 +566,11 @@ extension Parser {
     }
 
     if !skipName {
-      if let handle = self.at(anyIn: MemberTypeSyntax.NameOptions.self)?.handle {
-        return self.eat(handle)
+      if let name = self.consume(if: .identifier) {
+        return name
       } else if self.currentToken.isLexerClassifiedKeyword {
+        // Including 'self', which names no member type; 'X.self' is a member
+        // access expression.
         return self.consumeAnyToken(remapping: .identifier)
       }
     }
