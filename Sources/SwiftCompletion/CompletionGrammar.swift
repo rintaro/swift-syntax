@@ -157,6 +157,12 @@ public enum CompletionCondition: CaseIterable, Sendable {
   case bindingWithInitializer
   /// The first condition of a condition list, e.g. right after 'if'.
   case firstConditionElement
+  /// A member or code block item whose declaration isn't written yet after
+  /// its attributes or modifiers, e.g. after '@objc' or 'public'.
+  case missingDeclarationAfterAttributesOrModifiers
+  /// A member or code block item whose declaration isn't written yet after
+  /// its modifiers, e.g. after 'public'.
+  case missingDeclarationAfterModifiers
   /// The module of a scoped import, the first path component of an import
   /// with a kind, e.g. 'Foo' in 'import func Foo::bar'.
   case scopedImportModule
@@ -196,6 +202,10 @@ public enum CompletionCondition: CaseIterable, Sendable {
       return node.parent?.kind == .expressionStmt
     case .bindingWithInitializer:
       return node.as(PatternBindingSyntax.self)?.initializer != nil
+    case .missingDeclarationAfterAttributesOrModifiers:
+      return missingDeclaration(of: node).map { !$0.attributes.isEmpty || !$0.modifiers.isEmpty } ?? false
+    case .missingDeclarationAfterModifiers:
+      return missingDeclaration(of: node).map { !$0.modifiers.isEmpty } ?? false
     case .firstConditionElement:
       guard node.kind == .conditionElement, let list = node.parent else {
         return false
@@ -228,6 +238,12 @@ public enum CompletionCondition: CaseIterable, Sendable {
       return importDecl.importKindSpecifier != nil
     }
   }
+}
+
+/// The declaration not written yet of a member or code block item.
+private func missingDeclaration(of node: Syntax) -> MissingDeclSyntax? {
+  let decl = node.as(MemberBlockItemSyntax.self)?.decl ?? node.as(CodeBlockItemSyntax.self)?.item.as(DeclSyntax.self)
+  return decl?.as(MissingDeclSyntax.self)
 }
 
 /// The base of a postfix '#if' whose clause starts with `node`, e.g. 'foo'

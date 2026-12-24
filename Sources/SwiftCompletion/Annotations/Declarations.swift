@@ -86,6 +86,46 @@ let declarationAnnotations: [Annotation] = [
     .excluding([.token(.colonColon)]),
     unless: .scopedImportModule
   ),
+  // After attributes or modifiers, an item is a declaration, and not a
+  // directive, which takes neither.
+  .restrictedStarters(
+    RestrictedSlot(MemberBlockItemSyntax.layout[.decl]),
+    heldBy: nil,
+    .excluding([.token(.poundSourceLocation)]),
+    when: .missingDeclarationAfterAttributesOrModifiers
+  ),
+  .restrictedStarters(
+    RestrictedSlot(CodeBlockItemSyntax.layout[.item], choice: .base(.decl)),
+    heldBy: nil,
+    .excluding([.token(.poundSourceLocation)]),
+    when: .missingDeclarationAfterAttributesOrModifiers
+  ),
+  .restrictedStarters(
+    RestrictedSlot(CodeBlockItemSyntax.layout[.item], choice: .base(.stmt)),
+    heldBy: nil,
+    .only([]),
+    when: .missingDeclarationAfterAttributesOrModifiers
+  ),
+  .restrictedStarters(
+    RestrictedSlot(CodeBlockItemSyntax.layout[.item], choice: .base(.expr)),
+    heldBy: nil,
+    .only([]),
+    when: .missingDeclarationAfterAttributesOrModifiers
+  ),
+  // After modifiers, there are no attributes, which come before them, nor
+  // '#if', which only holds attributes there.
+  .restrictedStarters(
+    RestrictedSlot(MemberBlockItemSyntax.layout[.decl]),
+    heldBy: nil,
+    .excluding([.token(.atSign), .token(.poundIf)]),
+    when: .missingDeclarationAfterModifiers
+  ),
+  .restrictedStarters(
+    RestrictedSlot(CodeBlockItemSyntax.layout[.item], choice: .base(.decl)),
+    heldBy: nil,
+    .excluding([.token(.atSign), .token(.poundIf)]),
+    when: .missingDeclarationAfterModifiers
+  ),
   // The binding specifiers '_mutating' and '_consuming' aren't parsed.
   .restrictedStarters(
     RestrictedSlot(VariableDeclSyntax.layout[.bindingSpecifier]),
