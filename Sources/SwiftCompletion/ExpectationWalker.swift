@@ -1131,10 +1131,12 @@ public struct ExpectationWalker: Sendable {
       return []
     }
     var starters = grammar.elementStarters(of: parentKind, at: .later, in: context)
-    // In a comma-separated collection, the next element needs a comma after
-    // the current one first.
-    if let separator = slots(of: node)?.first(where: { grammar.isTrailingComma($0.child) }), separator.isEmpty {
-      starters = [.token(.comma)]
+    // In a collection with separators, the next element needs the separator
+    // after the current one first, e.g. a ',' or the '.' of an import path.
+    if let separator = slots(of: node)?.first(where: { grammar.separator(of: $0.child) != nil }), separator.isEmpty,
+      let token = grammar.separator(of: separator.child)
+    {
+      starters = [.token(token)]
     }
     return [
       Expectation(
@@ -1286,11 +1288,18 @@ extension CompletionGrammar {
 
   /// Whether the slot is a trailing comma, which separates the elements of a
   /// collection.
-  func isTrailingComma(_ slot: GrammarSlot) -> Bool {
-    guard case .token(let choices) = slot.kind else {
-      return false
+  /// The token separating an element of a collection from the next one, if
+  /// the slot holds it: a trailing ',' or the '.' after an import path
+  /// component.
+  func separator(of slot: GrammarSlot) -> RawTokenKind? {
+    guard slot.isOptional, case .token(let choices) = slot.kind else {
+      return nil
     }
-    return choices == [.token(.comma)] && slot.isOptional
+    switch choices {
+    case [.token(.comma)]: return .comma
+    case [.token(.period), .token(.colonColon)]: return .period
+    default: return nil
+    }
   }
 
   func name(of kind: SyntaxKind) -> String { "\(kind.syntaxNodeType)" }

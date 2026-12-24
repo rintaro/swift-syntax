@@ -40,6 +40,9 @@ public enum IdentifierRole: Hashable, Sendable, CustomStringConvertible {
   case macroReference
   /// Modules.
   case moduleReference
+  /// Declarations of the module before it in an import with a kind, e.g.
+  /// 'bar' in 'import func Foo.bar' or 'import func Foo::bar'.
+  case importedDeclarationReference
   /// Argument labels of the callee.
   case argumentLabel
   /// Labels of the additional trailing closures of the callee.
@@ -71,6 +74,7 @@ public enum IdentifierRole: Hashable, Sendable, CustomStringConvertible {
     case .attributeName: return "attribute name"
     case .macroReference: return "macro reference"
     case .moduleReference: return "module reference"
+    case .importedDeclarationReference: return "imported declaration reference"
     case .argumentLabel: return "argument label"
     case .trailingClosureLabel: return "trailing closure label"
     case .statementLabelReference: return "statement label reference"
@@ -117,6 +121,8 @@ let identifierRoleAnnotations: [Annotation] = [
   // 'Swift::Int', 'import Swift', 'canImport(Swift)'.
   .identifierRole(ModuleSelectorSyntax.layout[.moduleName], .moduleReference),
   .identifierRole(ImportPathComponentSyntax.layout[.name], .moduleReference),
+  // After the module of an import with a kind, a declaration of the module.
+  .identifierRole(ImportPathComponentSyntax.layout[.name], .importedDeclarationReference, when: .importedDeclaration),
   .identifierRole(CanImportExprSyntax.layout[.importPath], .moduleReference),
   // '#m', a freestanding macro.
   .identifierRole(MacroExpansionExprSyntax.layout[.macroName], .macroReference),

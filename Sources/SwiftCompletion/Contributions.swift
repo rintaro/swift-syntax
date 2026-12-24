@@ -223,6 +223,9 @@ extension ExpectationWalker {
           }
         case .token(let kind):
           switch (kind, expectation.kind) {
+          case (.period, _) where isInImport(anchor.node), (.colonColon, _) where isInImport(anchor.node):
+            // The separators of an import path, not a member access.
+            plan.tokens.insert(PlannedStarter(starter: starter, replacedRange: replacedRange))
           case (.period, .extend):
             add(.members(base: anchor.node), anchor)
           case (.period, _):
@@ -260,6 +263,10 @@ extension ExpectationWalker {
             }
           case .implicitMemberReference:
             add(.implicitMembers, anchor)
+          case .importedDeclarationReference:
+            if let module = importedModule(at: anchor) {
+              add(.members(base: module), anchor)
+            }
           case .keyPathMemberReference:
             add(.keyPathMembers, anchor)
           case .memberTypeReference:
@@ -298,6 +305,23 @@ extension ExpectationWalker {
   /// The call whose arguments or trailing closures the node is in: a function
   /// call, a subscript, a macro expansion, an attribute, or an interpolation,
   /// which calls 'appendInterpolation'.
+  /// The path component before the one at the anchor, the module whose
+  /// declaration an import names, e.g. 'Foo' in 'import func Foo.bar'.
+  private func importedModule(at anchor: CompletionAnchor) -> Syntax? {
+    guard let component = anchor.node.ancestorOrSelf(mapping: { $0.as(ImportPathComponentSyntax.self) }),
+      let list = component.parent?.as(ImportPathComponentListSyntax.self),
+      let index = list.firstIndex(where: { $0.id == component.id }), index != list.startIndex
+    else {
+      return nil
+    }
+    return Syntax(list[list.index(before: index)])
+  }
+
+  /// Whether `node` is in an import declaration.
+  private func isInImport(_ node: Syntax) -> Bool {
+    return node.ancestorOrSelf(mapping: { $0.as(ImportDeclSyntax.self) }) != nil
+  }
+
   private func enclosingCall(of node: Syntax) -> Syntax? {
     node.ancestorOrSelf { node in
       switch node.kind {

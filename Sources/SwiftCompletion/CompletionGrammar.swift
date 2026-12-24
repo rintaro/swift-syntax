@@ -153,6 +153,15 @@ public enum CompletionCondition: CaseIterable, Sendable {
   /// An expression that is a statement, e.g. an 'if' at the start of a
   /// statement.
   case expressionStatement
+  /// The module of a scoped import, the first path component of an import
+  /// with a kind, e.g. 'Foo' in 'import func Foo::bar'.
+  case scopedImportModule
+  /// The declaration of a scoped import, the path component after '::',
+  /// e.g. '==' in 'import func Swift::=='.
+  case scopedImportDeclaration
+  /// A path component after the first in an import with a kind, which
+  /// names a declaration of the module, e.g. 'bar' in 'import func Foo.bar'.
+  case importedDeclaration
 
   func holds(on node: Syntax) -> Bool {
     switch self {
@@ -181,6 +190,31 @@ public enum CompletionCondition: CaseIterable, Sendable {
       return call.leftParen == nil && call.trailingClosure != nil
     case .expressionStatement:
       return node.parent?.kind == .expressionStmt
+    case .scopedImportModule:
+      guard node.kind == .importPathComponent, let list = node.parent,
+        list.children(viewMode: .sourceAccurate).first?.id == node.id,
+        let importDecl = list.parent?.as(ImportDeclSyntax.self)
+      else {
+        return false
+      }
+      return importDecl.importKindSpecifier != nil
+    case .scopedImportDeclaration:
+      guard let component = node.as(ImportPathComponentSyntax.self), let list = node.parent else {
+        return false
+      }
+      let components = Array(list.children(viewMode: .sourceAccurate))
+      guard let index = components.firstIndex(where: { $0.id == component.id }), index > 0 else {
+        return false
+      }
+      return components[index - 1].as(ImportPathComponentSyntax.self)?.trailingPeriod?.tokenKind == .colonColon
+    case .importedDeclaration:
+      guard node.kind == .importPathComponent, let list = node.parent,
+        list.children(viewMode: .sourceAccurate).first?.id != node.id,
+        let importDecl = list.parent?.as(ImportDeclSyntax.self)
+      else {
+        return false
+      }
+      return importDecl.importKindSpecifier != nil
     }
   }
 }

@@ -63,6 +63,29 @@ let declarationAnnotations: [Annotation] = [
     heldBy: nil,
     .excluding([.token(.prefixOperator), .token(.postfixOperator)])
   ),
+  // An import path component is a name. An operator is only the declaration
+  // of a scoped import, 'import func Swift::==': after '.', the operator is
+  // written together with the '.'.
+  .restrictedStarters(
+    RestrictedSlot(ImportPathComponentSyntax.layout[.name]),
+    heldBy: nil,
+    .excluding([.token(.binaryOperator), .token(.prefixOperator), .token(.postfixOperator)]),
+    unless: .scopedImportDeclaration
+  ),
+  .restrictedStarters(
+    RestrictedSlot(ImportPathComponentSyntax.layout[.name]),
+    heldBy: nil,
+    .excluding([.token(.prefixOperator), .token(.postfixOperator)]),
+    when: .scopedImportDeclaration
+  ),
+  // '::' only separates the module of a scoped import from the declaration,
+  // 'import func Foo::bar'.
+  .restrictedStarters(
+    RestrictedSlot(ImportPathComponentSyntax.layout[.trailingPeriod]),
+    heldBy: nil,
+    .excluding([.token(.colonColon)]),
+    unless: .scopedImportModule
+  ),
   // The binding specifiers '_mutating' and '_consuming' aren't parsed.
   .restrictedStarters(
     RestrictedSlot(VariableDeclSyntax.layout[.bindingSpecifier]),
