@@ -251,6 +251,11 @@ extension Parser {
     {
       return RawPatternSyntax(RawMissingPatternSyntax(arena: self.arena))
     }
+    // Nor at the start of a line before a keyword that starts a declaration
+    // and isn't a name, e.g. 'deinit', which is left for its declaration.
+    if self.atStartOfLine && self.at(.keyword(.deinit), .keyword(.subscript)) {
+      return RawPatternSyntax(RawMissingPatternSyntax(arena: self.arena))
+    }
 
     // Fall back to expression parsing for ambiguous forms. Name lookup will
     // disambiguate.

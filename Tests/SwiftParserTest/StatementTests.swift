@@ -735,6 +735,78 @@ final class StatementTests: ParserTestCase {
     )
   }
 
+  func testDeinitAndSubscriptAreNotBindingNames() {
+    assertParse(
+      """
+      if let 1️⃣deinit {}
+      """,
+      substructure: OptionalBindingConditionSyntax(
+        bindingSpecifier: .keyword(.let),
+        pattern: IdentifierPatternSyntax(
+          UnexpectedNodesSyntax([TokenSyntax.keyword(.deinit)]),
+          identifier: .identifier("", presence: .missing)
+        )
+      ),
+      diagnostics: [
+        DiagnosticSpec(
+          message: "keyword 'deinit' cannot be used as an identifier here",
+          fixIts: ["if this name is unavoidable, use backticks to escape it"]
+        )
+      ],
+      fixedSource: """
+        if let `deinit` {}
+        """
+    )
+    assertParse(
+      """
+      if case let 1️⃣subscript = x {}
+      """,
+      diagnostics: [
+        DiagnosticSpec(
+          message: "keyword 'subscript' cannot be used as an identifier here",
+          fixIts: ["if this name is unavoidable, use backticks to escape it"]
+        )
+      ],
+      fixedSource: """
+        if case let `subscript` = x {}
+        """
+    )
+    // 'init' and 'self' are names of a binding.
+    assertParse("if case let init = x {}")
+    assertParse("if let self {}")
+  }
+
+  func testDeinitOnNextLineAfterBindingIsDeclaration() {
+    // At the start of a line, 'deinit' starts the next declaration, as 'func'
+    // would.
+    assertParse(
+      """
+      class Foo {
+        let a = if let 1️⃣2️⃣
+
+        deinit { }
+      }
+      """,
+      substructure: DeinitializerDeclSyntax(body: CodeBlockSyntax(statements: [])),
+      diagnostics: [
+        DiagnosticSpec(
+          locationMarker: "1️⃣",
+          message: "expected pattern in optional binding",
+          fixIts: ["insert pattern"]
+        ),
+        DiagnosticSpec(locationMarker: "2️⃣", message: "expected body in 'if' statement", fixIts: ["insert body"]),
+      ],
+      fixedSource: """
+        class Foo {
+          let a = if let <#pattern#> {
+        }
+
+          deinit { }
+        }
+        """
+    )
+  }
+
   func testBogusLineLabel() {
     assertParse(
       "LABEL:1️⃣",

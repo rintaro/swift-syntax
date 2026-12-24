@@ -1400,11 +1400,23 @@ extension Parser {
       // argument list, we parse x as a normal name, not a binding, because it
       // is the start of an enum or expr pattern.
       if pattern.admitsBinding && self.lookahead().isInBindingPatternPosition() {
-        let identifier = self.eat(handle)
-        let patternNode = RawIdentifierPatternSyntax(
-          identifier: identifier,
-          arena: self.arena
-        )
+        let patternNode: RawIdentifierPatternSyntax
+        if let (_, nameHandle) = self.at(anyIn: IdentifierPatternSyntax.IdentifierOptions.self) {
+          patternNode = RawIdentifierPatternSyntax(
+            identifier: self.eat(nameHandle),
+            arena: self.arena
+          )
+        } else if !self.atStartOfLine {
+          // Not a name of a binding, e.g. 'deinit', but written as one.
+          patternNode = RawIdentifierPatternSyntax(
+            RawUnexpectedNodesSyntax([self.eat(handle)], arena: self.arena),
+            identifier: missingToken(.identifier),
+            arena: self.arena
+          )
+        } else {
+          // At the start of a line, it starts a declaration, e.g. 'deinit'.
+          return RawExprSyntax(RawMissingExprSyntax(arena: self.arena))
+        }
         return RawExprSyntax(RawPatternExprSyntax(pattern: patternNode, arena: self.arena))
       }
 
