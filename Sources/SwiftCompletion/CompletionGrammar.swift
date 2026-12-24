@@ -153,6 +153,10 @@ public enum CompletionCondition: CaseIterable, Sendable {
   /// An expression that is a statement, e.g. an 'if' at the start of a
   /// statement.
   case expressionStatement
+  /// A pattern binding with an initializer, e.g. 'let x = 1'.
+  case bindingWithInitializer
+  /// The first condition of a condition list, e.g. right after 'if'.
+  case firstConditionElement
   /// The module of a scoped import, the first path component of an import
   /// with a kind, e.g. 'Foo' in 'import func Foo::bar'.
   case scopedImportModule
@@ -190,6 +194,13 @@ public enum CompletionCondition: CaseIterable, Sendable {
       return call.leftParen == nil && call.trailingClosure != nil
     case .expressionStatement:
       return node.parent?.kind == .expressionStmt
+    case .bindingWithInitializer:
+      return node.as(PatternBindingSyntax.self)?.initializer != nil
+    case .firstConditionElement:
+      guard node.kind == .conditionElement, let list = node.parent else {
+        return false
+      }
+      return list.children(viewMode: .all).first?.id == node.id
     case .scopedImportModule:
       guard node.kind == .importPathComponent, let list = node.parent,
         list.children(viewMode: .sourceAccurate).first?.id == node.id,
@@ -259,6 +270,8 @@ struct Site {
   var appliesRestrictions = true
   /// Whether a blank line is between the node and the position.
   var isAfterBlankLine = false
+  /// Whether a newline is between the node and the position.
+  var isAfterNewline = false
 
   /// A node not held by a slot with annotations of its own.
   static let anywhere = Site(heldBy: nil, conditions: [])
@@ -536,6 +549,9 @@ public final class CompletionGrammar: @unchecked Sendable {
       return []
     }
     if site.isAfterBlankLine && rules.notAfterBlankLineSlots.contains(property) {
+      return []
+    }
+    if site.isAfterNewline, let condition = rules.notAfterNewlineSlots[property], site.conditions.contains(condition) {
       return []
     }
     let context = self.context(ofSlot: property, kind: slot.kind, in: context, at: site)

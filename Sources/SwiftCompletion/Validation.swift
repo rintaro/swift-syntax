@@ -133,7 +133,8 @@ extension CompletionGrammar {
         }
       case .nonEmpty(let kinds), .layout(.newlineSeparated(let kinds)):
         kinds.forEach(checkCollection)
-      case .layout(.notAfterBlankLine(let slots)), .layout(.lineEnd(let slots)):
+      case .layout(.notAfterBlankLine(let slots)), .layout(.lineEnd(let slots)),
+        .layout(.notAfterNewline(let slots, _)):
         slots.forEach(check)
       case .layout(.wrappersNotAfterBlankLine(let wrappers)):
         for kind in wrappers where !contains(kind) {

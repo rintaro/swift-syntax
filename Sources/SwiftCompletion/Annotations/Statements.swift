@@ -35,6 +35,14 @@ let statementAnnotations: [Annotation] = [
   // 'case' doesn't start a statement: an enum case is a member. In the body of
   // a switch case, 'case' starts the next case, from the case list.
   .restrictedStarters(RestrictedSlot(CodeBlockItemSyntax.layout[.item]), heldBy: nil, .excluding([.keyword(.`case`)])),
+  // Right after 'if', 'guard' or 'while', '{' is the body: a closure doesn't
+  // start the first condition. After a ',', it's a closure.
+  .restrictedStarters(
+    RestrictedSlot(ConditionElementSyntax.layout[.condition]),
+    heldBy: nil,
+    .excluding([.token(.leftBrace)]),
+    when: .firstConditionElement
+  ),
   // A label goes on a loop, 'if', 'guard', 'switch' or 'do'.
   .restrictedStarters(
     RestrictedSlot(LabeledStmtSyntax.layout[.statement]),

@@ -70,6 +70,10 @@ enum LayoutRule: Sendable {
   /// The slots aren't offered after a blank line, e.g. a trailing closure,
   /// which the parser takes but diagnoses as separated from its callee.
   case notAfterBlankLine(slots: Set<AnySyntaxProperty>)
+  /// The slots aren't offered after a newline where the condition holds on
+  /// the node with them, e.g. the accessor block of a binding with an
+  /// initializer, where '{' on the next line starts a closure.
+  case notAfterNewline(slots: Set<AnySyntaxProperty>, when: CompletionCondition)
   /// The wrappers aren't offered after a blank line, e.g. a sequence
   /// continuing an expression with an operator, which the parser takes, but
   /// which is more likely the start of something else.
@@ -222,6 +226,11 @@ private let generalAnnotations: [Annotation] = [
       MacroExpansionDeclSyntax.layout[.trailingClosure], MacroExpansionDeclSyntax.layout[.additionalTrailingClosures],
     ])
   ),
+  // After an initializer, '{' on the next line is a closure unless an
+  // observer follows it, 'let x = 1⏎{ ... }': the accessor block is offered on
+  // the same line only. Without an initializer, it's an accessor block on the
+  // next line too, 'var x: Int⏎{ get }'.
+  .layout(.notAfterNewline(slots: [PatternBindingSyntax.layout[.accessorBlock]], when: .bindingWithInitializer)),
   // 'foo()⏎⏎+ 1' continues 'foo()', but after a blank line, an operator is
   // more likely the start of something else, like a trailing closure. So is
   // a postfix '#if'.
@@ -283,6 +292,7 @@ struct CompiledAnnotations {
   var noTriviaWrappers: Set<SyntaxKind> = []
   var noNewlineStarters: [SyntaxKind: Set<CompletionStarter>] = [:]
   var notAfterBlankLineSlots: Set<AnySyntaxProperty> = []
+  var notAfterNewlineSlots: [AnySyntaxProperty: CompletionCondition] = [:]
   var notAfterBlankLineWrappers: Set<SyntaxKind> = []
   var lineStartStarters: Set<CompletionStarter> = []
   var newlineSeparatedKinds: Set<SyntaxKind> = []
@@ -347,6 +357,10 @@ struct CompiledAnnotations {
         }
       case .layout(.notAfterBlankLine(let slots)):
         notAfterBlankLineSlots.formUnion(slots)
+      case .layout(.notAfterNewline(let slots, let condition)):
+        for slot in slots {
+          notAfterNewlineSlots[slot] = condition
+        }
       case .layout(.wrappersNotAfterBlankLine(let wrappers)):
         notAfterBlankLineWrappers.formUnion(wrappers)
       case .layout(.lineStart(let starters)):

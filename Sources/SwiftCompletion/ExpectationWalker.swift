@@ -581,7 +581,8 @@ public struct ExpectationWalker: Sendable {
         heldBy: nil,
         conditions: conditions,
         selectedChoices: selectedChoices(of: node),
-        isAfterBlankLine: boundary.hasBlankLineBefore
+        isAfterBlankLine: boundary.hasBlankLineBefore,
+        isAfterNewline: boundary.hasNewlineBefore
       )
     }
     let slot = slots(of: holder)?.first(where: { $0.raw?.id == held.raw.id })
@@ -590,7 +591,8 @@ public struct ExpectationWalker: Sendable {
       heldBy: heldBy,
       conditions: conditions.union(holdingConditions(on: holder)),
       selectedChoices: selectedChoices(of: node),
-      isAfterBlankLine: boundary.hasBlankLineBefore
+      isAfterBlankLine: boundary.hasBlankLineBefore,
+      isAfterNewline: boundary.hasNewlineBefore
     )
   }
 
