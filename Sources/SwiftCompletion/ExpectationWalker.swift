@@ -1027,7 +1027,8 @@ private struct Slot {
       of: kind,
       in: context,
       conditions: holdingConditions(on: node),
-      isAfterBlankLine: boundary.hasBlankLineBefore
+      isAfterBlankLine: boundary.hasBlankLineBefore,
+      isAfterNewline: boundary.hasNewlineBefore
     )
     // An expression whose last child is an expression, e.g. 'try x', 'consume
     // x' or '-x', is an element of a sequence that continues it, 'try x + y',

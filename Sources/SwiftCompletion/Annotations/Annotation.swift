@@ -78,6 +78,10 @@ enum LayoutRule: Sendable {
   /// continuing an expression with an operator, which the parser takes, but
   /// which is more likely the start of something else.
   case wrappersNotAfterBlankLine(Set<SyntaxKind>)
+  /// The wrappers aren't offered after a newline, e.g. a member access
+  /// continuing the expression on the previous line, which the parser takes,
+  /// but which is more likely the start of something else.
+  case wrappersNotAfterNewline(Set<SyntaxKind>)
   /// The starters are written only at the start of a line.
   case lineStart(Set<CompletionStarter>)
   /// The elements of the collections are separated by a newline or ';'.
@@ -231,10 +235,14 @@ private let generalAnnotations: [Annotation] = [
   // the same line only. Without an initializer, it's an accessor block on the
   // next line too, 'var x: Int⏎{ get }'.
   .layout(.notAfterNewline(slots: [PatternBindingSyntax.layout[.accessorBlock]], when: .bindingWithInitializer)),
-  // 'foo()⏎⏎+ 1' continues 'foo()', but after a blank line, an operator is
-  // more likely the start of something else, like a trailing closure. So is
-  // a postfix '#if'.
-  .layout(.wrappersNotAfterBlankLine([.sequenceExpr, .postfixIfConfigExpr])),
+  // 'foo()⏎.bar' and 'foo()⏎+ 1' continue 'foo()', but on the next line, a
+  // member or an operator is more likely the start of something else, and
+  // completion doesn't offer to continue the previous line; after a '.'
+  // written on the next line, the member name is offered.
+  .layout(.wrappersNotAfterNewline([.memberAccessExpr, .sequenceExpr])),
+  // After a blank line, a postfix '#if', which starts on the next line, is
+  // more likely the start of something else.
+  .layout(.wrappersNotAfterBlankLine([.postfixIfConfigExpr])),
   // A ';' after a statement or a member separates it from the next one on the
   // same line, which completion doesn't offer to write.
   .restrictedStarters(
@@ -294,6 +302,7 @@ struct CompiledAnnotations {
   var notAfterBlankLineSlots: Set<AnySyntaxProperty> = []
   var notAfterNewlineSlots: [AnySyntaxProperty: CompletionCondition] = [:]
   var notAfterBlankLineWrappers: Set<SyntaxKind> = []
+  var notAfterNewlineWrappers: Set<SyntaxKind> = []
   var lineStartStarters: Set<CompletionStarter> = []
   var newlineSeparatedKinds: Set<SyntaxKind> = []
   var wrappedStarterRules: [WrappedStarterRule] = []
@@ -363,6 +372,8 @@ struct CompiledAnnotations {
         }
       case .layout(.wrappersNotAfterBlankLine(let wrappers)):
         notAfterBlankLineWrappers.formUnion(wrappers)
+      case .layout(.wrappersNotAfterNewline(let wrappers)):
+        notAfterNewlineWrappers.formUnion(wrappers)
       case .layout(.lineStart(let starters)):
         lineStartStarters.formUnion(starters)
       case .layout(.newlineSeparated(let kinds)):

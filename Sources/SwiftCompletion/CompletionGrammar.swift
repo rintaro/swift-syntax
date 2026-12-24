@@ -742,15 +742,17 @@ enum ElementPosition {
     of kind: SyntaxKind,
     in context: CompletionContext,
     conditions: Set<CompletionCondition>,
-    isAfterBlankLine: Bool
+    isAfterBlankLine: Bool,
+    isAfterNewline: Bool
   ) -> [Wrapper] {
     guard let base = bases[kind], base != .syntax else {
       return []
     }
     var result: [Wrapper] = []
-    // Wrappers not offered after a blank line.
+    // Wrappers not offered after a blank line or a newline.
     func isOffered(_ wrapperKind: SyntaxKind) -> Bool {
       !(isAfterBlankLine && rules.notAfterBlankLineWrappers.contains(wrapperKind))
+        && !(isAfterNewline && rules.notAfterNewlineWrappers.contains(wrapperKind))
     }
     for wrapperKind in kinds
     where bases[wrapperKind] == base && rules.kindClasses[wrapperKind] != .foldedOnly && isOffered(wrapperKind) {

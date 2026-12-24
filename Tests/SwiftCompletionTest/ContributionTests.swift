@@ -30,9 +30,9 @@ private func text(_ node: Syntax) -> String {
 }
 
 final class ContributionTests: XCTestCase {
-  /// After an expression and a newline: the members and the operators of the
-  /// expression, wrapping it; the labels of its additional trailing closures;
-  /// and the statements after it, which look up values.
+  /// After an expression and a newline: the labels of its additional trailing
+  /// closures, and the statements after it, which look up values; not the
+  /// members and the operators continuing the expression.
   func testAfterACallOnTheNextLine() throws {
     let plan = try plan(
       """
@@ -46,10 +46,10 @@ final class ContributionTests: XCTestCase {
       guard case .members(let base) = contribution.kind, case .wrap = contribution.anchor else { return nil }
       return text(base)
     }
-    XCTAssertEqual(members, ["foo.bar() { 1 }"])
-    XCTAssertTrue(
+    XCTAssertEqual(members, [])
+    XCTAssertFalse(
       plan.contributions.contains {
-        if case .operators(let base) = $0.kind { return text(base) == "foo.bar() { 1 }" }
+        if case .operators = $0.kind { return true }
         return false
       }
     )
@@ -190,18 +190,25 @@ final class ContributionTests: XCTestCase {
     }
   }
 
-  /// After a blank line, an expression isn't continued with an operator,
-  /// which is more likely the start of something else; after a newline, it
-  /// is.
-  func testNoOperatorsAfterBlankLine() throws {
-    func offersOperators(_ source: String) throws -> Bool {
-      try plan(source).contributions.contains {
-        if case .operators = $0.kind { return true }
+  /// Completion continues an expression with a member or an operator on its
+  /// line, but not after a newline or a blank line, unless a '.' is written
+  /// there.
+  func testContinuationOnTheNextLine() throws {
+    func wrapKinds(_ source: String) throws -> [Contribution.Kind] {
+      try plan(source).contributions.filter {
+        if case .wrap = $0.anchor { return true }
         return false
-      }
+      }.map(\.kind)
     }
-    XCTAssertFalse(try offersOperators("func f() {\n  foo()\n\n  1️⃣\n}"))
-    XCTAssertTrue(try offersOperators("func f() {\n  foo()\n  1️⃣\n}"))
+    let sameLine = try wrapKinds("func f() {\n  foo() 1️⃣\n}")
+    XCTAssertTrue(sameLine.contains { if case .members = $0 { return true } else { return false } })
+    XCTAssertTrue(sameLine.contains { if case .operators = $0 { return true } else { return false } })
+
+    XCTAssertEqual(try wrapKinds("func f() {\n  foo()\n  1️⃣\n}"), [])
+    XCTAssertEqual(try wrapKinds("func f() {\n  foo()\n\n  1️⃣\n}"), [])
+
+    let afterPeriod = try plan("func f() {\n  foo()\n  .1️⃣\n}").contributions.map(\.kind)
+    XCTAssertTrue(afterPeriod.contains { if case .members = $0 { return true } else { return false } })
   }
 
   /// A trailing closure attaches to a call, but not to a literal, a key path,

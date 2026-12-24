@@ -136,7 +136,7 @@ extension CompletionGrammar {
       case .layout(.notAfterBlankLine(let slots)), .layout(.lineEnd(let slots)),
         .layout(.notAfterNewline(let slots, _)):
         slots.forEach(check)
-      case .layout(.wrappersNotAfterBlankLine(let wrappers)):
+      case .layout(.wrappersNotAfterBlankLine(let wrappers)), .layout(.wrappersNotAfterNewline(let wrappers)):
         for kind in wrappers where !contains(kind) {
           problems.append("\(kind.syntaxNodeType) isn't a node kind of the grammar")
         }
