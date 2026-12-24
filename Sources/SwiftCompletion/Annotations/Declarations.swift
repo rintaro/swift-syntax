@@ -56,6 +56,13 @@ let declarationAnnotations: [Annotation] = [
     heldBy: nil,
     .excluding([.keyword(.read), .keyword(.modify)])
   ),
+  // The parser makes the name of an operator function a binary operator
+  // token, whether it's a prefix, postfix or infix operator.
+  .restrictedStarters(
+    RestrictedSlot(FunctionDeclSyntax.layout[.name]),
+    heldBy: nil,
+    .excluding([.token(.prefixOperator), .token(.postfixOperator)])
+  ),
   // The binding specifiers '_mutating' and '_consuming' aren't parsed.
   .restrictedStarters(
     RestrictedSlot(VariableDeclSyntax.layout[.bindingSpecifier]),
