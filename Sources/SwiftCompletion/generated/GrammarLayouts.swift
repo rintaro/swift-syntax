@@ -1270,13 +1270,7 @@ extension CompletionGrammar {
     case .identifierPattern:
       return [
         .unexpected,
-        GrammarSlot(IdentifierPatternSyntax.layout[.identifier], .token([
-          .token(.identifier),
-          .keyword(.self),
-          .keyword(.`init`),
-          .keyword(.deinit),
-          .keyword(.subscript)
-        ])),
+        GrammarSlot(IdentifierPatternSyntax.layout[.identifier], .token([.token(.identifier), .keyword(.self), .keyword(.`init`)])),
         .unexpected]
     case .identifierType:
       return [

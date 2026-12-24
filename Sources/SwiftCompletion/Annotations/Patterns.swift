@@ -56,12 +56,6 @@ let patternAnnotations: [Annotation] = [
     .excluding([.keyword(.`self`), .keyword(.`init`)]),
     in: .general
   ),
-  // Nor ever 'deinit' or 'subscript', which start declarations.
-  .restrictedStarters(
-    RestrictedSlot(IdentifierPatternSyntax.layout[.identifier]),
-    heldBy: nil,
-    .excluding([.keyword(.`deinit`), .keyword(.`subscript`)])
-  ),
   // Right after 'case', 'catch', 'let' in a pattern or 'if let', '@' starts a
   // declaration: an attribute doesn't start the pattern.
   .restrictedStarters(
