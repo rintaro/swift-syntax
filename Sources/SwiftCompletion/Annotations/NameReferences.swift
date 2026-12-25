@@ -40,16 +40,14 @@ let nameReferenceAnnotations: [Annotation] = [
   ),
   // As an expression, a name isn't 'deinit' or 'subscript', which start
   // declarations, nor an integer literal, which is a literal expression. An
-  // operator only as a whole argument (see below). Nor 'init', which the
-  // type checker requires to be 'self.init'.
+  // operator only as a whole argument (see below).
   .restrictedStarters(
     baseName,
     heldBy: nil,
-    .excluding([
-      .keyword(.`deinit`), .keyword(.`subscript`), .keyword(.`init`), .token(.binaryOperator),
-      .token(.integerLiteral),
-    ])
+    .excluding([.keyword(.`deinit`), .keyword(.`subscript`), .token(.binaryOperator), .token(.integerLiteral)])
   ),
+  // Nor 'init', which the type checker requires to be 'self.init'.
+  .policy([.restrictedStarters(baseName, heldBy: nil, .excluding([.keyword(.`init`)]))]),
   // A member name isn't '$0' ('x.$0' is an error), nor an operator, which the
   // lexer reads together with the '.' as a postfix operator ('Int.+'). After
   // '.', 'deinit' and 'subscript' are identifiers, member names spelled like

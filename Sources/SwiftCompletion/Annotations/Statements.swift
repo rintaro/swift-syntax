@@ -35,16 +35,18 @@ let statementAnnotations: [Annotation] = [
   // 'case' doesn't start a statement: an enum case is a member. In the body of
   // a switch case, 'case' starts the next case, from the case list.
   .restrictedStarters(RestrictedSlot(CodeBlockItemSyntax.layout[.item]), heldBy: nil, .excluding([.keyword(.`case`)])),
-  // The declarations that only a type has, which the parser rejects in a
+  // The declarations that only a type has, which the compiler rejects in a
   // statement list, of the file too.
-  .restrictedStarters(
-    RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
-    heldBy: nil,
-    .excluding([
-      .keyword(.deinit), .keyword(.`init`), .keyword(.convenience), .keyword(.required), .keyword(.subscript),
-      .keyword(.associatedtype), .keyword(.static),
-    ])
-  ),
+  .policy([
+    .restrictedStarters(
+      RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
+      heldBy: nil,
+      .excluding([
+        .keyword(.deinit), .keyword(.`init`), .keyword(.convenience), .keyword(.required), .keyword(.subscript),
+        .keyword(.associatedtype), .keyword(.static),
+      ])
+    )
+  ]),
   // The statements of a coroutine accessor's body, which can 'yield', and
   // of a local scope, rather than of the file.
   .contextSlots(
@@ -62,36 +64,38 @@ let statementAnnotations: [Annotation] = [
     ],
     boundaries: [.closureExpr, .codeBlock, .memberBlock, .accessorBlock, .sourceFile]
   ),
-  // The declarations and modifiers that the parser takes only at the file
-  // scope: imports, extensions, operators, precedence groups and access
-  // levels. 'infix' declares an operator; 'prefix' and 'postfix' are also
-  // modifiers of a function.
-  .restrictedStarters(
-    RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
-    heldBy: nil,
-    .excluding([
-      .keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.macro), .keyword(.default),
-      .keyword(.private), .keyword(.fileprivate), .keyword(.internal), .keyword(.package), .keyword(.public),
-      .keyword(.open), .keyword(.infix),
-    ]),
-    in: [.localStatements, .coroutineAccessorStatements]
-  ),
-  // 'return' only in a function or closure: at the file scope, the type
-  // checker rejects it.
-  .restrictedStarters(
-    RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
-    heldBy: nil,
-    .excluding([.keyword(.return)]),
-    in: [.general]
-  ),
-  // 'yield' only in the body of a coroutine accessor, which the parser
-  // requires.
-  .restrictedStarters(
-    RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
-    heldBy: nil,
-    .excluding([.keyword(.yield)]),
-    in: [.general, .localStatements]
-  ),
+  .policy([
+    // The declarations and modifiers that the compiler takes only at the file
+    // scope: imports, extensions, operators, precedence groups, macros, file
+    // defaults and access levels. 'infix' declares an operator; 'prefix' and
+    // 'postfix' are also modifiers of a function.
+    .restrictedStarters(
+      RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
+      heldBy: nil,
+      .excluding([
+        .keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.macro), .keyword(.default),
+        .keyword(.private), .keyword(.fileprivate), .keyword(.internal), .keyword(.package), .keyword(.public),
+        .keyword(.open), .keyword(.infix),
+      ]),
+      in: [.localStatements, .coroutineAccessorStatements]
+    ),
+    // 'return' only in a function or closure: at the file scope, the type
+    // checker rejects it.
+    .restrictedStarters(
+      RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
+      heldBy: nil,
+      .excluding([.keyword(.return)]),
+      in: [.general]
+    ),
+    // 'yield' only in the body of a coroutine accessor, which the compiler
+    // requires.
+    .restrictedStarters(
+      RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
+      heldBy: nil,
+      .excluding([.keyword(.yield)]),
+      in: [.general, .localStatements]
+    ),
+  ]),
   // Right after 'if', 'guard' or 'while', '{' is the body: a closure doesn't
   // start the first condition. After a ',', it's a closure.
   .restrictedStarters(

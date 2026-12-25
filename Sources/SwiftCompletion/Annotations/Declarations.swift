@@ -40,16 +40,19 @@ let declarationAnnotations: [Annotation] = [
     heldBy: nil,
     .excluding([.keyword(.actor), .keyword(.reasync), .keyword(.sending), .keyword(.yielding)])
   ),
-  // An accessor only has the modifiers about how it accesses 'self'; the
-  // parser takes 'yielding' only with an experimental feature.
+  // An accessor only has the modifiers about how it accesses 'self', and
+  // 'yielding', which is behind an experimental feature in the compiler.
   .restrictedStarters(
     modifierName,
     heldBy: AccessorDeclSyntax.layout[.modifiers],
     .only([
       .keyword(.mutating), .keyword(.nonmutating), .keyword(.consuming), .keyword(.borrowing),
-      .keyword(.__consuming),
+      .keyword(.__consuming), .keyword(.yielding),
     ])
   ),
+  .policy([
+    .restrictedStarters(modifierName, heldBy: AccessorDeclSyntax.layout[.modifiers], .excluding([.keyword(.yielding)]))
+  ]),
   // A parameter's modifiers are '_const' and 'isolated', which the parser
   // takes before the name of a function, closure or enum case parameter.
   .restrictedStarters(
@@ -67,18 +70,27 @@ let declarationAnnotations: [Annotation] = [
     heldBy: EnumCaseParameterSyntax.layout[.modifiers],
     .only([.keyword(._const), .keyword(.isolated)])
   ),
-  // The 'read', 'modify', 'borrow' and 'mutate' accessors are behind experimental
-  // features in the parser, not in the grammar, and the address accessors
-  // are internal, like the underscored ones.
+  // The 'read' and 'modify' accessors are behind an experimental feature in
+  // the parser, not in the grammar.
   .restrictedStarters(
     RestrictedSlot(AccessorDeclSyntax.layout[.accessorSpecifier]),
     heldBy: nil,
-    .excluding([
-      .keyword(.read), .keyword(.modify), .keyword(.mutate), .keyword(.borrow), .keyword(.unsafeAddress),
-      .keyword(.unsafeMutableAddress), .keyword(.addressWithOwner), .keyword(.addressWithNativeOwner),
-      .keyword(.mutableAddressWithOwner), .keyword(.mutableAddressWithNativeOwner),
-    ])
+    .excluding([.keyword(.read), .keyword(.modify)])
   ),
+  // The 'borrow' and 'mutate' accessors are behind experimental features in
+  // the compiler, and the address accessors are internal, like the
+  // underscored ones.
+  .policy([
+    .restrictedStarters(
+      RestrictedSlot(AccessorDeclSyntax.layout[.accessorSpecifier]),
+      heldBy: nil,
+      .excluding([
+        .keyword(.mutate), .keyword(.borrow), .keyword(.unsafeAddress), .keyword(.unsafeMutableAddress),
+        .keyword(.addressWithOwner), .keyword(.addressWithNativeOwner), .keyword(.mutableAddressWithOwner),
+        .keyword(.mutableAddressWithNativeOwner),
+      ])
+    )
+  ]),
   // The parser makes the name of an operator function a binary operator
   // token, whether it's a prefix, postfix or infix operator.
   .restrictedStarters(
@@ -109,18 +121,20 @@ let declarationAnnotations: [Annotation] = [
     .excluding([.token(.colonColon)]),
     unless: .scopedImportModule
   ),
-  // The declarations that the parser takes only at the file scope aren't
+  // The declarations that the compiler takes only at the file scope aren't
   // members: imports, extensions, precedence groups, operators, macros and
   // file defaults. 'infix' declares an operator; 'prefix' and 'postfix' are
   // also modifiers of an operator function.
-  .restrictedStarters(
-    RestrictedSlot(MemberBlockItemSyntax.layout[.decl]),
-    heldBy: nil,
-    .excluding([
-      .keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.macro), .keyword(.default),
-      .keyword(.infix),
-    ])
-  ),
+  .policy([
+    .restrictedStarters(
+      RestrictedSlot(MemberBlockItemSyntax.layout[.decl]),
+      heldBy: nil,
+      .excluding([
+        .keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.macro), .keyword(.default),
+        .keyword(.infix),
+      ])
+    )
+  ]),
   // After attributes or modifiers, an item is a declaration, and not a
   // directive, which takes neither.
   .restrictedStarters(
@@ -161,20 +175,29 @@ let declarationAnnotations: [Annotation] = [
     .excluding([.token(.atSign), .token(.poundIf)]),
     when: .missingDeclarationAfterModifiers
   ),
-  // The binding specifiers '_mutating' and '_consuming' aren't parsed, and
-  // 'inout' binds a reference with an experimental feature.
+  // The binding specifiers '_mutating' and '_consuming' aren't parsed.
   .restrictedStarters(
     RestrictedSlot(VariableDeclSyntax.layout[.bindingSpecifier]),
     heldBy: nil,
-    .excluding([.keyword(._mutating), .keyword(._consuming), .keyword(.inout)])
+    .excluding([.keyword(._mutating), .keyword(._consuming)])
   ),
-  // The pattern of a binding doesn't bind again: 'var let x' and
-  // 'var (let x, y)' are errors.
-  .restrictedStarters(
-    RestrictedSlot(PatternBindingSyntax.layout[.pattern]),
-    heldBy: nil,
-    .excluding([.keyword(.let), .keyword(.var), .keyword(.inout)])
-  ),
+  // 'inout' binds a reference with an experimental feature in the compiler.
+  .policy([
+    .restrictedStarters(
+      RestrictedSlot(VariableDeclSyntax.layout[.bindingSpecifier]),
+      heldBy: nil,
+      .excluding([.keyword(.inout)])
+    )
+  ]),
+  // The pattern of a binding doesn't bind again: the compiler rejects
+  // 'var let x' and 'var (let x, y)'.
+  .policy([
+    .restrictedStarters(
+      RestrictedSlot(PatternBindingSyntax.layout[.pattern]),
+      heldBy: nil,
+      .excluding([.keyword(.let), .keyword(.var), .keyword(.inout)])
+    )
+  ]),
   // Nor in a binding pattern.
   .restrictedStarters(
     RestrictedSlot(ValueBindingPatternSyntax.layout[.bindingSpecifier]),

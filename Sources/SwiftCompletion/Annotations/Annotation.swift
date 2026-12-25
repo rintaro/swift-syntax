@@ -148,6 +148,23 @@ enum Annotation: Sendable {
   /// The slots that start the context, where the condition holds on the node
   /// holding the slot, if given. The kinds start a context of their own.
   case contextSlots(CompletionContext, [(AnySyntaxProperty, CompletionCondition?)], boundaries: Set<SyntaxKind>)
+  /// Annotations that leave out what the parser takes: what the compiler
+  /// rejects later, e.g. a 'deinit' in a function, or what completion doesn't
+  /// offer, e.g. 'some' at the start of an expression. Recall, which measures
+  /// the grammar against the parser, doesn't apply them.
+  indirect case policy([Annotation])
+}
+
+extension Array where Element == Annotation {
+  /// The annotations with those of a policy in place of it, or without them.
+  func flattened(appliesPolicy: Bool) -> [Annotation] {
+    flatMap { annotation -> [Annotation] in
+      if case .policy(let annotations) = annotation {
+        return appliesPolicy ? annotations.flattened(appliesPolicy: true) : []
+      }
+      return [annotation]
+    }
+  }
 }
 
 /// All annotations.
@@ -400,6 +417,8 @@ struct CompiledAnnotations {
       case .contextSlots(let context, let slots, let boundaries):
         contextSlots += slots.map { (context, $0.0, $0.1) }
         contextBoundaries.formUnion(boundaries)
+      case .policy:
+        preconditionFailure("the annotations of a policy are flattened before")
       }
     }
   }

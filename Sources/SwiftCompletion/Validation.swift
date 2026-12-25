@@ -19,6 +19,7 @@
 extension CompletionGrammar {
   /// The problems of the annotations, empty if there are none.
   func validate(_ annotations: [Annotation] = allAnnotations) -> [String] {
+    let annotations = annotations.flattened(appliesPolicy: true)
     var problems: [String] = []
 
     func slot(_ property: AnySyntaxProperty) -> GrammarSlot? {
@@ -144,6 +145,8 @@ extension CompletionGrammar {
         break
       case .contextSlots(_, let slots, _):
         slots.map(\.0).forEach(check)
+      case .policy:
+        preconditionFailure("the annotations of a policy are flattened before")
       }
     }
 

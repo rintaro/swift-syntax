@@ -87,8 +87,7 @@ private func isAccepted(
     token.presence == .present, isTaken(token, as: starter),
     // A diagnostic on the token, e.g. a trailing closure separated from its
     // callee by a blank line.
-    token.tokenDiagnostic == nil,
-    !isRejectedDeclaration(token)
+    token.tokenDiagnostic == nil
   else {
     return false
   }
@@ -139,51 +138,6 @@ private func isAccepted(
   return errorCount(tree) <= baseline
 }
 
-/// Whether the compiler rejects the declaration that `token` introduces or
-/// modifies, where swift-syntax takes any declaration: in a statement list,
-/// the declarations that only a type has; in a local scope and in a type, the
-/// ones that only the file has; and in a local scope, access levels. And a
-/// statement starting with 'init' as an expression, which has to be
-/// 'self.init'.
-private func isRejectedDeclaration(_ token: TokenSyntax) -> Bool {
-  if token.tokenKind == .keyword(.`init`), token.parent?.is(DeclReferenceExprSyntax.self) == true,
-    let item = token.ancestorOrSelf(mapping: { $0.as(CodeBlockItemSyntax.self) }),
-    item.firstToken(viewMode: .sourceAccurate)?.id == token.id
-  {
-    return true
-  }
-  // The declaration whose introducer or modifier the token is.
-  let modifier = token.parent?.as(DeclModifierSyntax.self)
-  guard let decl = (modifier?.parent?.parent ?? token.parent)?.as(DeclSyntax.self),
-    let holder = decl.parent, holder.is(CodeBlockItemSyntax.self) || holder.is(MemberBlockItemSyntax.self)
-  else {
-    return false
-  }
-  let typeOnlyKinds: Set<SyntaxKind> = [.deinitializerDecl, .initializerDecl, .subscriptDecl, .associatedTypeDecl]
-  let fileOnlyKinds: Set<SyntaxKind> = [.importDecl, .extensionDecl, .precedenceGroupDecl, .operatorDecl]
-  let modifierName = modifier?.name.text
-  if holder.is(MemberBlockItemSyntax.self) {
-    return fileOnlyKinds.contains(decl.kind) || modifierName == "infix"
-  }
-  if typeOnlyKinds.contains(decl.kind) || ["static", "convenience", "required"].contains(modifierName) {
-    return true
-  }
-  // The owner of the statement list, through '#if' clauses.
-  var current = holder.parent
-  while let node = current {
-    switch node.kind {
-    case .codeBlock, .closureExpr, .accessorBlock, .switchCase:
-      let localModifiers: Set<String> = ["private", "fileprivate", "internal", "package", "public", "open", "infix"]
-      return fileOnlyKinds.contains(decl.kind) || modifierName.map(localModifiers.contains) ?? false
-    case .sourceFile:
-      return false
-    default:
-      current = node.parent
-    }
-  }
-  return false
-}
-
 private struct MissGroup {
   var count = 0
   var examples: [String] = []
@@ -214,8 +168,9 @@ private struct RecallResult {
 }
 
 func runRecall(files: [String]) throws {
-  let candidates = WitnessGenerator().recallCandidates()
-  let walker = ExpectationWalker()
+  // The grammar without the policy, which leaves out what the parser takes.
+  let candidates = WitnessGenerator(grammar: .withoutPolicy).recallCandidates()
+  let walker = ExpectationWalker(grammar: .withoutPolicy)
 
   var positions: [RecallPosition] = []
   for path in files {

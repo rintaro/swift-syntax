@@ -319,6 +319,8 @@ enum ElementPosition {
 
 @_spi(Experimental) public final class CompletionGrammar: @unchecked Sendable {
   public static let shared = CompletionGrammar()
+  /// The grammar without the policy annotations, of what the parser takes.
+  public static let withoutPolicy = CompletionGrammar(appliesPolicy: false)
 
   /// The annotations, compiled.
   let rules: CompiledAnnotations
@@ -337,7 +339,8 @@ enum ElementPosition {
   }
   private var tables: [CompletionContext: Table] = [:]
 
-  init(annotations: [Annotation] = allAnnotations) {
+  init(annotations: [Annotation] = allAnnotations, appliesPolicy: Bool = true) {
+    let annotations = annotations.flattened(appliesPolicy: appliesPolicy)
     kinds = Self.generatedKinds
     var layouts: [SyntaxKind: [GrammarSlot]] = [:]
     var elements: [SyntaxKind: [GrammarNodeKind]] = [:]

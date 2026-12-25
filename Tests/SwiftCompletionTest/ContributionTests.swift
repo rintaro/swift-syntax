@@ -17,11 +17,11 @@ import XCTest
 import _SwiftSyntaxTestSupport
 
 /// The plan at the position marked `1️⃣`, and the source without the marker.
-private func plan(_ markedSource: String) throws -> CompletionPlan {
+private func plan(_ markedSource: String, grammar: CompletionGrammar = .shared) throws -> CompletionPlan {
   let (markers, source) = extractMarkers(markedSource)
   let tree = Parser.parse(source: source)
   let boundary = try XCTUnwrap(Boundary(tree: tree, offset: AbsolutePosition(utf8Offset: markers["1️⃣"]!)))
-  return ExpectationWalker().plan(at: boundary)
+  return ExpectationWalker(grammar: grammar).plan(at: boundary)
 }
 
 /// The source text of a node, without trivia.
@@ -520,6 +520,21 @@ final class ContributionTests: XCTestCase {
       offers: ["get", "set"],
       not: ["unsafeAddress", "addressWithOwner", "mutate", "yielding"]
     )
+  }
+
+  /// The grammar without the policy offers what the parser takes, including
+  /// what the policy leaves out.
+  func testGrammarWithoutPolicy() throws {
+    func keywords(_ source: String) throws -> Set<String> {
+      Set(try plan(source, grammar: .withoutPolicy).keywords.map { $0.starter.description })
+    }
+    let expression = try keywords("func f() {\n  let x = 1️⃣\n}")
+    XCTAssertTrue(expression.isSuperset(of: ["some", "any", "each", "repeat", "inout", "init"]))
+    let statement = try keywords("func f() {\n  1️⃣\n}")
+    XCTAssertTrue(statement.isSuperset(of: ["deinit", "import", "yield", "macro", "public"]))
+    let member = try keywords("struct S {\n  1️⃣\n}")
+    XCTAssertTrue(member.isSuperset(of: ["import", "extension", "precedencegroup"]))
+    XCTAssertTrue(try keywords("func f() {\n  x 1️⃣\n}").isSuperset(of: ["async", "throws"]))
   }
 
   /// A name at the start of an expression is a value, possibly after a module

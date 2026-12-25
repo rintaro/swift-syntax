@@ -34,25 +34,32 @@ let expressionAnnotations: [Annotation] = [
   // In an expression, the parser doesn't start a type with a specifier, e.g.
   // 'sending x' is two identifiers, except after 'as' and 'is', where it
   // parses a type. Nor with a name, 'Foo', 'Self' or 'Swift::Foo', which is a
-  // name reference expression. And completion doesn't offer what only makes
-  // sense in a type or a parameter pack, 'any', 'some', 'each' and 'repeat',
-  // nor 'inout' as an expression.
+  // name reference expression.
   .restrictedStarters(
     RestrictedSlot(TypeExprSyntax.layout[.type]),
     heldBy: nil,
     .excluding([
       .keyword(.sending), .keyword(.borrowing), .keyword(.consuming), .keyword(.isolated), .keyword(.nonisolated),
-      .keyword(._const), .keyword(.__owned), .keyword(.__shared), .keyword(.inout), .keyword(.any), .keyword(.some),
-      .keyword(.each), .keyword(.repeat), .identifier(IdentifierTypeSyntax.layout[.name]), .keyword(.Self),
-      .identifier(ModuleSelectorSyntax.layout[.moduleName]),
+      .keyword(._const), .keyword(.__owned), .keyword(.__shared), .identifier(IdentifierTypeSyntax.layout[.name]),
+      .keyword(.Self), .identifier(ModuleSelectorSyntax.layout[.moduleName]),
     ]),
     unless: .typeOperand
   ),
-  // The expressions of a parameter pack, 'each x' and 'repeat x', which only
-  // make sense in a generic context with packs.
-  .kinds([.packElementExpr, .packExpansionExpr], .contextOnly),
+  .policy([
+    // Completion doesn't offer what only makes sense in a type or a parameter
+    // pack, 'any', 'some', 'each' and 'repeat', nor 'inout' as an expression.
+    .restrictedStarters(
+      RestrictedSlot(TypeExprSyntax.layout[.type]),
+      heldBy: nil,
+      .excluding([.keyword(.inout), .keyword(.any), .keyword(.some), .keyword(.each), .keyword(.repeat)]),
+      unless: .typeOperand
+    ),
+    // The expressions of a parameter pack, 'each x' and 'repeat x', which only
+    // make sense in a generic context with packs.
+    .kinds([.packElementExpr, .packExpansionExpr], .contextOnly),
+  ]),
   // '_move' and '_borrow' are identifiers without the experimental features
-  // that spell 'consume' and 'borrow' with them, and 'borrow' is behind one.
+  // that spell 'consume' and 'borrow' with them.
   .restrictedStarters(
     RestrictedSlot(ConsumeExprSyntax.layout[.consumeKeyword]),
     heldBy: nil,
@@ -61,8 +68,16 @@ let expressionAnnotations: [Annotation] = [
   .restrictedStarters(
     RestrictedSlot(BorrowExprSyntax.layout[.borrowKeyword]),
     heldBy: nil,
-    .excluding([.keyword(._borrow), .keyword(.borrow)])
+    .excluding([.keyword(._borrow)])
   ),
+  // 'borrow' is behind an experimental feature in the compiler.
+  .policy([
+    .restrictedStarters(
+      RestrictedSlot(BorrowExprSyntax.layout[.borrowKeyword]),
+      heldBy: nil,
+      .excluding([.keyword(.borrow)])
+    )
+  ]),
   // 'rethrows' is only an effect of a function declaration: a function type,
   // an arrow expression, a closure signature and an accessor have 'throws'.
   .restrictedStarters(
@@ -102,7 +117,7 @@ let expressionAnnotations: [Annotation] = [
   // An expression isn't continued as a function type, '(A) async throws -> B',
   // which the parser takes for a type in an expression, but which completion
   // doesn't offer after a value.
-  .wrappedStarters(.sequenceExpr, .excluding([.token(.arrow), .keyword(.async), .keyword(.throws)])),
+  .policy([.wrappedStarters(.sequenceExpr, .excluding([.token(.arrow), .keyword(.async), .keyword(.throws)]))]),
   // An expression that is a statement, e.g. 'if true {}', isn't extended.
   .wrappedStarters(nil, .only([]), when: .expressionStatement),
   // Generic arguments follow a name: 'foo<Int>', 'self<Int>', 'a.b<Int>', but
