@@ -151,8 +151,9 @@ let identifierRoleAnnotations: [Annotation] = [
   .identifierRole(AvailabilityArgumentSyntax.layout[.argument], .platformName),
   // 'private(set)'.
   .identifierRole(DeclModifierDetailSyntax.layout[.detail], .word(["set"])),
-  // The modifier of a default declaration.
-  .identifierRole(FileDefaultDeclSyntax.layout[.specifier], .word([])),
+  // 'default nonisolated', the modifier of a file default declaration; its
+  // other specifiers are attributes, 'default @MainActor'.
+  .identifierRole(FileDefaultDeclSyntax.layout[.specifier], .word(["nonisolated"])),
   // The value of a documentation attribute argument, free text.
   .identifierRole(DocumentationAttributeArgumentSyntax.layout[.value], .none),
 
