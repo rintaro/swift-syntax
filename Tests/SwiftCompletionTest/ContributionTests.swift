@@ -420,6 +420,30 @@ final class ContributionTests: XCTestCase {
     }
   }
 
+  /// A parameter takes the modifiers that the parser takes before its name,
+  /// and its name offers no overrides, which are for the member's own name.
+  func testParameterModifiersAndNames() throws {
+    for source in ["struct S {\n  func f(1️⃣) {}\n}", "enum E {\n  case c(1️⃣)\n}"] {
+      let plan = try plan(source)
+      XCTAssertFalse(plan.keywords.contains { $0.starter == .keyword(.final) }, source)
+      XCTAssertTrue(plan.keywords.contains { $0.starter == .keyword(.isolated) }, source)
+      XCTAssertFalse(
+        plan.contributions.contains {
+          if case .overrides = $0.kind { return true }
+          return false
+        },
+        source
+      )
+    }
+    // A member's own name still offers them.
+    XCTAssertTrue(
+      try plan("class C: B {\n  func 1️⃣\n}").contributions.contains {
+        if case .overrides = $0.kind { return true }
+        return false
+      }
+    )
+  }
+
   /// A name at the start of an expression is a value, possibly after a module
   /// selector, while after 'as' it's a type.
   func testNameRoleInExpressionAndTypeOperand() throws {

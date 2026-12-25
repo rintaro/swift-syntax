@@ -366,6 +366,9 @@ extension ExpectationWalker {
         return node.parent
       case .codeBlock, .closureExpr, .accessorBlock:
         return nil
+      // The name of a parameter or a generic parameter, not of the member.
+      case .functionParameterClause, .enumCaseParameterClause, .genericParameterClause, .accessorParameters:
+        return nil
       default:
         current = node.parent
       }

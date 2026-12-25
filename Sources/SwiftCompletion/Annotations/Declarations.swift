@@ -49,6 +49,23 @@ let declarationAnnotations: [Annotation] = [
       .keyword(.__consuming), .keyword(.yielding),
     ])
   ),
+  // A parameter's modifiers are '_const' and 'isolated', which the parser
+  // takes before the name of a function, closure or enum case parameter.
+  .restrictedStarters(
+    modifierName,
+    heldBy: FunctionParameterSyntax.layout[.modifiers],
+    .only([.keyword(._const), .keyword(.isolated)])
+  ),
+  .restrictedStarters(
+    modifierName,
+    heldBy: ClosureParameterSyntax.layout[.modifiers],
+    .only([.keyword(._const), .keyword(.isolated)])
+  ),
+  .restrictedStarters(
+    modifierName,
+    heldBy: EnumCaseParameterSyntax.layout[.modifiers],
+    .only([.keyword(._const), .keyword(.isolated)])
+  ),
   // The 'read' and 'modify' accessors are behind an experimental feature in
   // the parser, not in the grammar.
   .restrictedStarters(
