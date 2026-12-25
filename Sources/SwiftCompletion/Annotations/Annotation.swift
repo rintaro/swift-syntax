@@ -197,6 +197,20 @@ private let generalAnnotations: [Annotation] = [
   // The body of an 'else' follows 'else': 'if a {} if b {}' is two
   // statements, and 'if a {} {}' no 'else'.
   .requires(IfExprSyntax.layout[.elseBody], earlier: IfExprSyntax.layout[.elseKeyword]),
+  // A type follows ':': '{ (x Int) in }' and '<T P>' aren't a closure
+  // parameter's type or a generic parameter's constraint.
+  .requires(ClosureParameterSyntax.layout[.type], earlier: ClosureParameterSyntax.layout[.colon]),
+  .requires(GenericParameterSyntax.layout[.inheritedType], earlier: GenericParameterSyntax.layout[.colon]),
+  // In '@derivative(of: foo.get, wrt: x)', the accessor follows '.' and the
+  // parameters ','.
+  .requires(
+    DerivativeAttributeArgumentsSyntax.layout[.accessorSpecifier],
+    earlier: DerivativeAttributeArgumentsSyntax.layout[.period]
+  ),
+  .requires(
+    DerivativeAttributeArgumentsSyntax.layout[.arguments],
+    earlier: DerivativeAttributeArgumentsSyntax.layout[.comma]
+  ),
 
   // 'defaultsToEmpty' in the grammar is set only for attributes, modifiers and
   // the like, e.g. not for arguments, which can be empty, so it doesn't tell

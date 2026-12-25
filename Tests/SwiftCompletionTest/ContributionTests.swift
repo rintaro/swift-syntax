@@ -407,6 +407,19 @@ final class ContributionTests: XCTestCase {
     XCTAssertFalse(plan.tokens.contains { $0.starter.description == "{" })
   }
 
+  /// The type of a closure parameter or the constraint of a generic
+  /// parameter follows ':'.
+  func testTypeAfterColonOnly() throws {
+    for source in ["func f() {\n  _ = { (x 1️⃣) in }\n}", "func f<T 1️⃣>() {}"] {
+      let plan = try plan(source)
+      XCTAssertFalse(plan.contributions.contains { $0.kind == .lookup(.typeReference) }, source)
+      XCTAssertFalse(plan.keywords.contains { $0.starter == .keyword(.some) }, source)
+    }
+    for source in ["func f() {\n  _ = { (x: 1️⃣) in }\n}", "func f<T: 1️⃣>() {}"] {
+      XCTAssertTrue(try plan(source).contributions.contains { $0.kind == .lookup(.typeReference) }, source)
+    }
+  }
+
   /// A name at the start of an expression is a value, possibly after a module
   /// selector, while after 'as' it's a type.
   func testNameRoleInExpressionAndTypeOperand() throws {
