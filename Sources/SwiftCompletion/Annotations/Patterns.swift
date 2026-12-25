@@ -56,6 +56,12 @@ let patternAnnotations: [Annotation] = [
     .excluding([.keyword(.`self`), .keyword(.`init`)]),
     in: .general
   ),
+  .restrictedStarters(
+    RestrictedSlot(IdentifierPatternSyntax.layout[.identifier]),
+    heldBy: nil,
+    .excluding([.keyword(.`self`), .keyword(.`init`)]),
+    in: .localStatements
+  ),
   // Right after 'case', 'catch', 'let' in a pattern or 'if let', '@' starts a
   // declaration: an attribute doesn't start the pattern.
   .restrictedStarters(

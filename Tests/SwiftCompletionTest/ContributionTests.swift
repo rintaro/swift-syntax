@@ -444,6 +444,36 @@ final class ContributionTests: XCTestCase {
     )
   }
 
+  /// At the start of a statement or a member, the declarations that the
+  /// parser takes there: none that only a type has in a statement, and none
+  /// that only the file has in a local scope or a type.
+  func testDeclarationKeywordsAtStatementStart() throws {
+    func keywords(_ source: String) throws -> Set<String> {
+      Set(try plan(source).keywords.map { $0.starter.description })
+    }
+    let local = try keywords("func f() {\n  1️⃣\n}")
+    for keyword in ["func", "struct", "let", "final", "prefix"] {
+      XCTAssertTrue(local.contains(keyword), keyword)
+    }
+    for keyword in ["deinit", "init", "subscript", "static", "import", "precedencegroup", "private", "infix"] {
+      XCTAssertFalse(local.contains(keyword), keyword)
+    }
+    let file = try keywords("let x = 1\n1️⃣")
+    for keyword in ["import", "precedencegroup", "private", "infix", "func"] {
+      XCTAssertTrue(file.contains(keyword), keyword)
+    }
+    for keyword in ["deinit", "init", "subscript", "static"] {
+      XCTAssertFalse(file.contains(keyword), keyword)
+    }
+    let member = try keywords("struct S {\n  1️⃣\n}")
+    for keyword in ["func", "init", "static", "private", "prefix"] {
+      XCTAssertTrue(member.contains(keyword), keyword)
+    }
+    for keyword in ["import", "extension", "precedencegroup", "infix"] {
+      XCTAssertFalse(member.contains(keyword), keyword)
+    }
+  }
+
   /// A name at the start of an expression is a value, possibly after a module
   /// selector, while after 'as' it's a type.
   func testNameRoleInExpressionAndTypeOperand() throws {

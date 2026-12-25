@@ -132,6 +132,9 @@ struct GrammarSlot: Sendable {
   case general
   /// A matching pattern, e.g. after 'case'.
   case matchingPattern
+  /// The statements of a local scope: of a function, closure or accessor
+  /// body, a 'switch' case and the like, rather than of the file.
+  case localStatements
 }
 
 /// A condition on a node in the tree, for annotations that depend on more than

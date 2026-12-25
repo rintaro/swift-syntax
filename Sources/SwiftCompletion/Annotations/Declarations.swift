@@ -103,6 +103,15 @@ let declarationAnnotations: [Annotation] = [
     .excluding([.token(.colonColon)]),
     unless: .scopedImportModule
   ),
+  // The declarations that the parser takes only at the file scope aren't
+  // members: imports, extensions, precedence groups and operators. 'infix'
+  // declares an operator; 'prefix' and 'postfix' are also modifiers of an
+  // operator function.
+  .restrictedStarters(
+    RestrictedSlot(MemberBlockItemSyntax.layout[.decl]),
+    heldBy: nil,
+    .excluding([.keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.infix)])
+  ),
   // After attributes or modifiers, an item is a declaration, and not a
   // directive, which takes neither.
   .restrictedStarters(
@@ -163,6 +172,12 @@ let declarationAnnotations: [Annotation] = [
     heldBy: nil,
     .excluding([.keyword(._borrowing), .keyword(.borrowing)]),
     in: .general
+  ),
+  .restrictedStarters(
+    RestrictedSlot(ValueBindingPatternSyntax.layout[.bindingSpecifier]),
+    heldBy: nil,
+    .excluding([.keyword(._borrowing), .keyword(.borrowing)]),
+    in: .localStatements
   ),
   // An optional binding is introduced by 'let' or 'var': in 'if inout x = y',
   // the parser expects a 'let' before 'inout x', and the underscored

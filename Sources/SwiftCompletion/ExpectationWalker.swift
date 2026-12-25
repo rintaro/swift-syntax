@@ -654,9 +654,8 @@ private struct Slot {
   private func context(of node: Syntax) -> CompletionContext {
     var current = node
     while let parent = current.parent, let kind = kind(of: parent) {
-      if grammar.isContextBoundary(kind) {
-        return .general
-      }
+      // A slot of a node starting a context of its own can start another,
+      // e.g. the statements of a code block, as in the FIRST sets.
       if let property = slots(of: parent)?.first(where: { $0.raw?.id == current.raw.id })?.child.property,
         let context = grammar.context(
           startedBy: property,
@@ -664,6 +663,9 @@ private struct Slot {
         )
       {
         return context
+      }
+      if grammar.isContextBoundary(kind) {
+        return .general
       }
       current = parent
     }
