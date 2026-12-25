@@ -45,7 +45,13 @@ let statementAnnotations: [Annotation] = [
       .keyword(.associatedtype), .keyword(.static),
     ])
   ),
-  // The statements of a local scope, rather than of the file.
+  // The statements of a coroutine accessor's body, which can 'yield', and
+  // of a local scope, rather than of the file.
+  .contextSlots(
+    .coroutineAccessorStatements,
+    [(CodeBlockSyntax.layout[.statements], .coroutineAccessorBody)],
+    boundaries: [.closureExpr, .codeBlock, .memberBlock, .accessorBlock, .sourceFile]
+  ),
   .contextSlots(
     .localStatements,
     [
@@ -64,11 +70,27 @@ let statementAnnotations: [Annotation] = [
     RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
     heldBy: nil,
     .excluding([
-      .keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.private),
-      .keyword(.fileprivate), .keyword(.internal), .keyword(.package), .keyword(.public), .keyword(.open),
-      .keyword(.infix),
+      .keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.macro), .keyword(.default),
+      .keyword(.private), .keyword(.fileprivate), .keyword(.internal), .keyword(.package), .keyword(.public),
+      .keyword(.open), .keyword(.infix),
     ]),
-    in: .localStatements
+    in: [.localStatements, .coroutineAccessorStatements]
+  ),
+  // 'return' only in a function or closure: at the file scope, the type
+  // checker rejects it.
+  .restrictedStarters(
+    RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
+    heldBy: nil,
+    .excluding([.keyword(.return)]),
+    in: [.general]
+  ),
+  // 'yield' only in the body of a coroutine accessor, which the parser
+  // requires.
+  .restrictedStarters(
+    RestrictedSlot(CodeBlockItemSyntax.layout[.item]),
+    heldBy: nil,
+    .excluding([.keyword(.yield)]),
+    in: [.general, .localStatements]
   ),
   // Right after 'if', 'guard' or 'while', '{' is the body: a closure doesn't
   // start the first condition. After a ',', it's a closure.

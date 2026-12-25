@@ -135,6 +135,9 @@ struct GrammarSlot: Sendable {
   /// The statements of a local scope: of a function, closure or accessor
   /// body, a 'switch' case and the like, rather than of the file.
   case localStatements
+  /// The statements of the body of a coroutine accessor, e.g. '_modify',
+  /// which can 'yield'.
+  case coroutineAccessorStatements
 }
 
 /// A condition on a node in the tree, for annotations that depend on more than
@@ -175,6 +178,9 @@ struct GrammarSlot: Sendable {
   /// A path component after the first in an import with a kind, which
   /// names a declaration of the module, e.g. 'bar' in 'import func Foo.bar'.
   case importedDeclaration
+  /// The body of a coroutine accessor: '_read', '_modify', 'read', 'modify'
+  /// or a 'yielding' one.
+  case coroutineAccessorBody
 
   func holds(on node: Syntax) -> Bool {
     switch self {
@@ -239,6 +245,13 @@ struct GrammarSlot: Sendable {
         return false
       }
       return importDecl.importKindSpecifier != nil
+    case .coroutineAccessorBody:
+      guard node.kind == .codeBlock, let accessor = node.parent?.as(AccessorDeclSyntax.self) else {
+        return false
+      }
+      let coroutines: Set<TokenKind> = [.keyword(._read), .keyword(._modify), .keyword(.read), .keyword(.modify)]
+      return coroutines.contains(accessor.accessorSpecifier.tokenKind)
+        || accessor.modifiers.contains { $0.name.tokenKind == .keyword(.yielding) }
     }
   }
 }
@@ -678,7 +691,7 @@ enum ElementPosition {
     let applicable = (specific.isEmpty ? rules.filter { $0.heldBy == nil } : specific).filter { rule in
       (rule.condition.map { site.conditions.contains($0) } ?? true)
         && (rule.exception.map { !site.conditions.contains($0) } ?? true)
-        && (rule.context.map { $0 == context } ?? true)
+        && (rule.contexts.map { $0.contains(context) } ?? true)
     }
     var result = starters
     for rule in applicable {

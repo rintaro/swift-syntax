@@ -474,6 +474,54 @@ final class ContributionTests: XCTestCase {
     }
   }
 
+  /// The keywords offered: what makes sense at the position, beyond what the
+  /// parser takes.
+  func testKeywordPolicy() throws {
+    func keywords(_ source: String) throws -> Set<String> {
+      Set(try plan(source).keywords.map { $0.starter.description })
+    }
+    func check(
+      _ source: String,
+      offers: [String],
+      not: [String],
+      file: StaticString = #filePath,
+      line: UInt = #line
+    )
+      throws
+    {
+      let offered = try keywords(source)
+      for keyword in offers {
+        XCTAssertTrue(offered.contains(keyword), "\(keyword) in \(source)", file: file, line: line)
+      }
+      for keyword in not {
+        XCTAssertFalse(offered.contains(keyword), "\(keyword) in \(source)", file: file, line: line)
+      }
+    }
+    // An expression: no types, packs, 'inout', 'init' or 'borrow'.
+    try check(
+      "func f() {\n  let x = 1️⃣\n}",
+      offers: ["if", "switch", "unsafe", "try", "true"],
+      not: ["any", "some", "each", "repeat", "inout", "init", "borrow"]
+    )
+    // After an expression: casts, not a function type.
+    try check("func f() {\n  x 1️⃣\n}", offers: ["as", "is"], not: ["async", "throws"])
+    // A statement: 'yield' only in a coroutine accessor.
+    try check(
+      "func f() {\n  1️⃣\n}",
+      offers: ["#if", "#sourceLocation", "discard", "repeat"],
+      not: ["yield", "macro", "default"]
+    )
+    try check("struct S {\n  var x: Int {\n    _modify {\n      1️⃣\n    }\n  }\n}", offers: ["yield"], not: [])
+    // A member: no macros or file defaults; an accessor: no internal or
+    // experimental accessors.
+    try check("struct S {\n  1️⃣\n}", offers: ["func"], not: ["macro", "default"])
+    try check(
+      "struct S {\n  var x: Int {\n    1️⃣\n  }\n}",
+      offers: ["get", "set"],
+      not: ["unsafeAddress", "addressWithOwner", "mutate", "yielding"]
+    )
+  }
+
   /// A name at the start of an expression is a value, possibly after a module
   /// selector, while after 'as' it's a type.
   func testNameRoleInExpressionAndTypeOperand() throws {

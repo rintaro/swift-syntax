@@ -40,13 +40,14 @@ let declarationAnnotations: [Annotation] = [
     heldBy: nil,
     .excluding([.keyword(.actor), .keyword(.reasync), .keyword(.sending), .keyword(.yielding)])
   ),
-  // An accessor only has the modifiers about how it accesses 'self'.
+  // An accessor only has the modifiers about how it accesses 'self'; the
+  // parser takes 'yielding' only with an experimental feature.
   .restrictedStarters(
     modifierName,
     heldBy: AccessorDeclSyntax.layout[.modifiers],
     .only([
       .keyword(.mutating), .keyword(.nonmutating), .keyword(.consuming), .keyword(.borrowing),
-      .keyword(.__consuming), .keyword(.yielding),
+      .keyword(.__consuming),
     ])
   ),
   // A parameter's modifiers are '_const' and 'isolated', which the parser
@@ -66,12 +67,17 @@ let declarationAnnotations: [Annotation] = [
     heldBy: EnumCaseParameterSyntax.layout[.modifiers],
     .only([.keyword(._const), .keyword(.isolated)])
   ),
-  // The 'read' and 'modify' accessors are behind an experimental feature in
-  // the parser, not in the grammar.
+  // The 'read', 'modify', 'borrow' and 'mutate' accessors are behind experimental
+  // features in the parser, not in the grammar, and the address accessors
+  // are internal, like the underscored ones.
   .restrictedStarters(
     RestrictedSlot(AccessorDeclSyntax.layout[.accessorSpecifier]),
     heldBy: nil,
-    .excluding([.keyword(.read), .keyword(.modify)])
+    .excluding([
+      .keyword(.read), .keyword(.modify), .keyword(.mutate), .keyword(.borrow), .keyword(.unsafeAddress),
+      .keyword(.unsafeMutableAddress), .keyword(.addressWithOwner), .keyword(.addressWithNativeOwner),
+      .keyword(.mutableAddressWithOwner), .keyword(.mutableAddressWithNativeOwner),
+    ])
   ),
   // The parser makes the name of an operator function a binary operator
   // token, whether it's a prefix, postfix or infix operator.
@@ -104,13 +110,16 @@ let declarationAnnotations: [Annotation] = [
     unless: .scopedImportModule
   ),
   // The declarations that the parser takes only at the file scope aren't
-  // members: imports, extensions, precedence groups and operators. 'infix'
-  // declares an operator; 'prefix' and 'postfix' are also modifiers of an
-  // operator function.
+  // members: imports, extensions, precedence groups, operators, macros and
+  // file defaults. 'infix' declares an operator; 'prefix' and 'postfix' are
+  // also modifiers of an operator function.
   .restrictedStarters(
     RestrictedSlot(MemberBlockItemSyntax.layout[.decl]),
     heldBy: nil,
-    .excluding([.keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.infix)])
+    .excluding([
+      .keyword(.import), .keyword(.extension), .keyword(.precedencegroup), .keyword(.macro), .keyword(.default),
+      .keyword(.infix),
+    ])
   ),
   // After attributes or modifiers, an item is a declaration, and not a
   // directive, which takes neither.
@@ -152,11 +161,19 @@ let declarationAnnotations: [Annotation] = [
     .excluding([.token(.atSign), .token(.poundIf)]),
     when: .missingDeclarationAfterModifiers
   ),
-  // The binding specifiers '_mutating' and '_consuming' aren't parsed.
+  // The binding specifiers '_mutating' and '_consuming' aren't parsed, and
+  // 'inout' binds a reference with an experimental feature.
   .restrictedStarters(
     RestrictedSlot(VariableDeclSyntax.layout[.bindingSpecifier]),
     heldBy: nil,
-    .excluding([.keyword(._mutating), .keyword(._consuming)])
+    .excluding([.keyword(._mutating), .keyword(._consuming), .keyword(.inout)])
+  ),
+  // The pattern of a binding doesn't bind again: 'var let x' and
+  // 'var (let x, y)' are errors.
+  .restrictedStarters(
+    RestrictedSlot(PatternBindingSyntax.layout[.pattern]),
+    heldBy: nil,
+    .excluding([.keyword(.let), .keyword(.var), .keyword(.inout)])
   ),
   // Nor in a binding pattern.
   .restrictedStarters(
@@ -171,13 +188,7 @@ let declarationAnnotations: [Annotation] = [
     RestrictedSlot(ValueBindingPatternSyntax.layout[.bindingSpecifier]),
     heldBy: nil,
     .excluding([.keyword(._borrowing), .keyword(.borrowing)]),
-    in: .general
-  ),
-  .restrictedStarters(
-    RestrictedSlot(ValueBindingPatternSyntax.layout[.bindingSpecifier]),
-    heldBy: nil,
-    .excluding([.keyword(._borrowing), .keyword(.borrowing)]),
-    in: .localStatements
+    in: [.general, .localStatements, .coroutineAccessorStatements]
   ),
   // An optional binding is introduced by 'let' or 'var': in 'if inout x = y',
   // the parser expects a 'let' before 'inout x', and the underscored

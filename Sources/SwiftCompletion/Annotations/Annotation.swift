@@ -97,7 +97,7 @@ enum Annotation: Sendable {
   /// Restricts the starters of a slot where the node with the slot is held by
   /// the slot `heldBy`, or by any slot without restrictions of its own if
   /// `nil`; an element of a collection is held by the slot holding the
-  /// collection. If given, only in the context, and where the condition holds
+  /// collection. If given, only in the contexts, and where the condition holds
   /// on the node with the slot or on the node holding it.
   case restrictedStarters(
     RestrictedSlot,
@@ -105,7 +105,7 @@ enum Annotation: Sendable {
     Restriction,
     when: CompletionCondition? = nil,
     unless: CompletionCondition? = nil,
-    in: CompletionContext? = nil
+    in: Set<CompletionContext>? = nil
   )
   /// The choice of a slot with node choices, by the kind of the parent of the
   /// nearest enclosing node of the kind `enclosing`.
@@ -285,7 +285,7 @@ struct CompiledAnnotations {
     /// A condition where the rule doesn't apply, which doesn't hold where no
     /// node is known, e.g. in the derivation of FIRST.
     let exception: CompletionCondition?
-    let context: CompletionContext?
+    let contexts: Set<CompletionContext>?
   }
 
   struct WrappedStarterRule {
@@ -342,14 +342,14 @@ struct CompiledAnnotations {
         if kindClass == .sequenceOnly {
           sequenceContinuationKinds += kinds
         }
-      case .restrictedStarters(let slot, let heldBy, let restriction, let condition, let exception, let context):
+      case .restrictedStarters(let slot, let heldBy, let restriction, let condition, let exception, let contexts):
         starterRules[slot, default: []].append(
           StarterRule(
             heldBy: heldBy,
             restriction: restriction,
             condition: condition,
             exception: exception,
-            context: context
+            contexts: contexts
           )
         )
         if let heldBy {
