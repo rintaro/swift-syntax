@@ -398,6 +398,15 @@ final class ContributionTests: XCTestCase {
     }
   }
 
+  /// After the body of an 'if', 'else' continues it, and an 'else' body only
+  /// follows 'else'.
+  func testAfterIfBody() throws {
+    let plan = try plan("func f() {\n  if a { b() } 1️⃣\n}")
+    XCTAssertTrue(plan.keywords.contains { $0.starter == .keyword(.else) })
+    XCTAssertFalse(plan.keywords.contains { $0.starter == .keyword(.if) })
+    XCTAssertFalse(plan.tokens.contains { $0.starter.description == "{" })
+  }
+
   /// A name at the start of an expression is a value, possibly after a module
   /// selector, while after 'as' it's a type.
   func testNameRoleInExpressionAndTypeOperand() throws {

@@ -194,6 +194,9 @@ private let generalAnnotations: [Annotation] = [
     MacroExpansionDeclSyntax.layout[.additionalTrailingClosures],
     earlier: MacroExpansionDeclSyntax.layout[.trailingClosure]
   ),
+  // The body of an 'else' follows 'else': 'if a {} if b {}' is two
+  // statements, and 'if a {} {}' no 'else'.
+  .requires(IfExprSyntax.layout[.elseBody], earlier: IfExprSyntax.layout[.elseKeyword]),
 
   // 'defaultsToEmpty' in the grammar is set only for attributes, modifiers and
   // the like, e.g. not for arguments, which can be empty, so it doesn't tell
