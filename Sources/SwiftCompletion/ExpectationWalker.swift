@@ -290,8 +290,9 @@ private struct Slot {
   /// The placeholder written at the position for the variant tree: an editor
   /// placeholder, a token of its own next to a word, unlike an identifier,
   /// which would merge with 'foo' in 'foo|'. Its content tells it from the
-  /// placeholders in the source.
-  private static let variantPlaceholder = "<#_#>"
+  /// placeholders in the source. A compile of the variant, e.g. for a hole in
+  /// place of the placeholder, writes it there too.
+  public static let variantPlaceholder = "<#_#>"
 
   /// The expectations of a reading that the parser chose against because of
   /// the tokens after the position, e.g. the argument of a call at
