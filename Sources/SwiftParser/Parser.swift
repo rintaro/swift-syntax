@@ -999,10 +999,12 @@ extension Parser {
   /// extraneous whitespace. Consider the following cases -
   ///   - `<no whitespace>.<no whitespace>`: return the consumed period
   ///   - `<whitespace>.<any>`: return the consumed period
-  ///   - `<no whitespace>.<whitespace>`: if no newlines, return both an
-  ///     unexpected period (with the extraneous whitespace) and a missing
-  ///     period. If there is a newline also set `skipMember` to inform
-  ///     callers to not parse any further member names.
+  ///   - `<no whitespace>.<newline>`: the member name isn't written yet; return
+  ///     the consumed period and set `skipMember`.
+  ///   - `<no whitespace>.<whitespace>`: return both an unexpected period
+  ///     (with the extraneous whitespace) and a missing period. If there is a
+  ///     newline after the whitespace, also set `skipMember` to inform callers
+  ///     to not parse any further member names.
   ///   - `.<newline><declaration or statement>`: return the consumed period
   ///     and set `skipMember`; see `isMemberPeriodFollowedByNextLine()`.
   mutating func consumeMemberPeriod(
@@ -1015,6 +1017,7 @@ extension Parser {
     let afterPeriodWhitespace =
       self.currentToken.trailingTriviaByteLength > 0 || self.peek().leadingTriviaByteLength > 0
     let afterContainsAnyNewline = self.peek().isAtStartOfLine
+    let periodHasTrailingTrivia = self.currentToken.trailingTriviaByteLength > 0
     let skipMemberName = self.isMemberPeriodFollowedByNextLine()
 
     let period = self.consumeAnyToken()
@@ -1026,6 +1029,14 @@ extension Parser {
     if beforePeriodWhitespace || !afterPeriodWhitespace {
       // Valid, parse as-is
       return (nil, period, false)
+    }
+
+    // A period at the end of the line, with the member name not written yet:
+    // the name is missing, not the period. With whitespace after the period
+    // on its line, the whitespace is extraneous too: inserting a name alone
+    // would leave 'foo. bar'.
+    if afterContainsAnyNewline && !periodHasTrailingTrivia {
+      return (nil, period, true)
     }
 
     // Invalid, extraneous whitespace. Have callers synthesize a missing

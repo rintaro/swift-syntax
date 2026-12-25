@@ -2498,6 +2498,50 @@ final class ExpressionTests: ParserTestCase {
     XCTAssertEqual(edit.replacement, "")
   }
 
+  /// A period at the end of a line is the member access's period, with the
+  /// name not written yet.
+  func testPeriodAtEndOfLine() {
+    assertParse(
+      """
+      let y = x.1️⃣
+      foo()
+      """,
+      substructure: MemberAccessExprSyntax(
+        base: DeclReferenceExprSyntax(baseName: .identifier("x")),
+        period: .periodToken(),
+        declName: DeclReferenceExprSyntax(baseName: .identifier("", presence: .missing))
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in member access", fixIts: ["insert name"])
+      ],
+      fixedSource: """
+        let y = x.<#identifier#>
+        foo()
+        """
+    )
+  }
+
+  /// With whitespace after the period on its line, the whitespace is
+  /// extraneous too, and the period is unexpected with a missing one.
+  func testPeriodAndWhitespaceAtEndOfLine() {
+    assertParse(
+      "let y = x.1️⃣ \nfoo()",
+      substructure: MemberAccessExprSyntax(
+        base: DeclReferenceExprSyntax(baseName: .identifier("x")),
+        UnexpectedNodesSyntax([TokenSyntax.periodToken(trailingTrivia: .space)]),
+        period: .periodToken(presence: .missing),
+        declName: DeclReferenceExprSyntax(baseName: .identifier("", presence: .missing))
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected name in member access", fixIts: ["insert name"])
+      ],
+      fixedSource: """
+        let y = x.<#identifier#>
+        foo()
+        """
+    )
+  }
+
   func testDeclarationOnNextLineIsNotMemberName() {
     assertParse(
       """
