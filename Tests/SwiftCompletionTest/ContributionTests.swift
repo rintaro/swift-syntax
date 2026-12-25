@@ -74,6 +74,26 @@ final class ContributionTests: XCTestCase {
     XCTAssertFalse(plan.contributions.contains { $0.kind == .lookup(.valueReference) })
   }
 
+  /// Before the name of a member access, also after a '.' followed by
+  /// whitespace, the members of the base replace the name, and no '.' is
+  /// offered: the '.' is written.
+  func testMemberBeforeName() throws {
+    for source in ["items.1️⃣map {}", "items.1️⃣ map {}", "items. 1️⃣map {}", "guard y.1️⃣ else {}"] {
+      let plan = try plan(source)
+      let members = plan.contributions.filter {
+        if case .members = $0.kind { return true }
+        return false
+      }
+      XCTAssertEqual(members.count, 1, source)
+      guard case .replace(let name)? = members.first?.anchor else {
+        XCTFail("\(source): \(members)")
+        continue
+      }
+      XCTAssertEqual(name.parent?.as(MemberAccessExprSyntax.self)?.declName.id, name.id, source)
+      XCTAssertFalse(plan.contributions.contains { $0.kind == .implicitMembers }, source)
+    }
+  }
+
   /// The keywords spelling a member name, e.g. 'self' and 'init', are members
   /// of the base, not keywords; 'deinit' and 'subscript' after '.' are
   /// identifiers, which the members cover.

@@ -1203,6 +1203,11 @@ private struct Slot {
       if slot.start < position || (slot.end <= position && !slot.isEmpty) {
         continue
       }
+      // A missing token whose twin is written before the position, e.g. the
+      // '.' of 'items. map', which the parser puts in unexpected nodes.
+      if slot.isEmpty && isRecoveredTwin(slot: slot, in: container, boundary: boundary) {
+        continue
+      }
       if slot.isEmpty {
         children.append(slot.child)
         continue
