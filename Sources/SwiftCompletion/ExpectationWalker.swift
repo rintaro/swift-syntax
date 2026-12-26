@@ -810,20 +810,34 @@ private struct Slot {
     ]
   }
 
-  /// The name reference whose name is the next token, on the line of the
-  /// position, which a word written at the position merges with, e.g. 'b' of
-  /// 'b + 1' or of 'b.c', where `node`, the node of the slot the next token
-  /// fills, is an expression: what's written replaces the name, and not
-  /// `node`, which the rest of the line continues. Not e.g. the component of
-  /// a key path, which the key path members replace.
+  /// The expression that a word written at the position merges with: the name
+  /// reference whose name is the next token, e.g. 'b' of 'b + 1' or of 'b.c',
+  /// or the expression that is just the next token, a word, e.g. 'nil', on the
+  /// line of the position, where `node`, the node of the slot the next token
+  /// fills, is an expression. What's written replaces it, and not `node`,
+  /// which the rest of the line continues. Not e.g. the component of a key
+  /// path, which the key path members replace.
   private func mergedName(at boundary: Boundary, in node: Syntax) -> Syntax? {
     let next = boundary.next
-    guard node.is(ExprSyntax.self), let name = next.parent?.as(DeclReferenceExprSyntax.self),
-      name.baseName.id == next.id, !hasNewline(between: boundary.position, and: next)
+    guard node.is(ExprSyntax.self), let expression = next.parent, expression.is(ExprSyntax.self),
+      !hasNewline(between: boundary.position, and: next)
     else {
       return nil
     }
-    return Syntax(name)
+    if let name = expression.as(DeclReferenceExprSyntax.self), name.baseName.id == next.id {
+      return expression
+    }
+    let isWord: Bool
+    switch next.tokenKind {
+    case .identifier, .keyword, .dollarIdentifier: isWord = true
+    default: isWord = false
+    }
+    guard isWord, expression.firstToken(viewMode: .sourceAccurate)?.id == next.id,
+      expression.lastToken(viewMode: .sourceAccurate)?.id == next.id
+    else {
+      return nil
+    }
+    return expression
   }
 
   /// Whether the leading trivia of `token` has a newline after `position`.

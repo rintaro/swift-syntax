@@ -130,6 +130,7 @@ final class ContributionTests: XCTestCase {
     XCTAssertEqual(try valueAnchor("foo(a: 1️⃣b)"), "b")
     XCTAssertEqual(try valueAnchor("foo(a:1️⃣\nfoo(a: x))"), "foo(a: x)")
     XCTAssertEqual(try valueAnchor("let v = 1️⃣(x)"), "(x)")
+    XCTAssertEqual(try valueAnchor("foo(a: 1️⃣nil)"), "nil")
     let keyPath = try plan("let k = \\A.1️⃣b")
     XCTAssertTrue(keyPath.contributions.contains { $0.kind == .keyPathMembers && text($0.anchor.node) == "b" })
   }
