@@ -803,11 +803,39 @@ private struct Slot {
         starters: grammar.starters(of: slot.child, owner: kind, in: context, at: site(of: parent, at: boundary)),
         nodeKind: kind,
         nodeStart: parent.position,
-        anchor: .replace(node),
+        anchor: .replace(mergedName(at: boundary, in: node) ?? node),
         witnessSource: .children([slot.child], owner: kind),
         site: site(of: parent, at: boundary)
       )
     ]
+  }
+
+  /// The name reference whose name is the next token, on the line of the
+  /// position, which a word written at the position merges with, e.g. 'b' of
+  /// 'b + 1' or of 'b.c', where `node`, the node of the slot the next token
+  /// fills, is an expression: what's written replaces the name, and not
+  /// `node`, which the rest of the line continues. Not e.g. the component of
+  /// a key path, which the key path members replace.
+  private func mergedName(at boundary: Boundary, in node: Syntax) -> Syntax? {
+    let next = boundary.next
+    guard node.is(ExprSyntax.self), let name = next.parent?.as(DeclReferenceExprSyntax.self),
+      name.baseName.id == next.id, !hasNewline(between: boundary.position, and: next)
+    else {
+      return nil
+    }
+    return Syntax(name)
+  }
+
+  /// Whether the leading trivia of `token` has a newline after `position`.
+  private func hasNewline(between position: AbsolutePosition, and token: TokenSyntax) -> Bool {
+    var pieceStart = token.position
+    for piece in token.leadingTrivia {
+      if pieceStart >= position, piece.isNewline {
+        return true
+      }
+      pieceStart += piece.sourceLength
+    }
+    return false
   }
 
   // MARK: Missing nodes

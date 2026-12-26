@@ -117,6 +117,23 @@ final class ContributionTests: XCTestCase {
     XCTAssertTrue(copy.contributions.contains { if case .callPattern = $0.kind { return true } else { return false } })
   }
 
+  /// Before a name on the line of the position, a word written there merges
+  /// with the name, so the value lookup replaces the name, not the expression
+  /// it starts; across a newline, and before a key path component, it
+  /// replaces the node of the slot.
+  func testValueLookupBeforeName() throws {
+    func valueAnchor(_ source: String) throws -> String? {
+      try plan(source).contributions.first { $0.kind == .lookup(.valueReference) }.map { text($0.anchor.node) }
+    }
+    XCTAssertEqual(try valueAnchor("let v = 1️⃣b + 1"), "b")
+    XCTAssertEqual(try valueAnchor("let v = 1️⃣b.c"), "b")
+    XCTAssertEqual(try valueAnchor("foo(a: 1️⃣b)"), "b")
+    XCTAssertEqual(try valueAnchor("foo(a:1️⃣\nfoo(a: x))"), "foo(a: x)")
+    XCTAssertEqual(try valueAnchor("let v = 1️⃣(x)"), "(x)")
+    let keyPath = try plan("let k = \\A.1️⃣b")
+    XCTAssertTrue(keyPath.contributions.contains { $0.kind == .keyPathMembers && text($0.anchor.node) == "b" })
+  }
+
   /// The keywords spelling a member name, e.g. 'self' and 'init', are members
   /// of the base, not keywords; 'deinit' and 'subscript' after '.' are
   /// identifiers, which the members cover.
