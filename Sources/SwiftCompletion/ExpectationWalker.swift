@@ -224,10 +224,38 @@ private struct Slot {
   /// 1. the walk of the tree at the position;
   /// 2. after a '#', the walk before it, for the directives spelled with it;
   /// 3. the variant, the tree with a placeholder written at the position, for
-  ///    a reading the parser decided against by the tokens after it.
+  ///    a reading the parser decided against by the tokens after it, or
+  ///    without them.
+  ///
+  /// Where the variant reads the position as what's more likely meant (see
+  /// `variantExpectations`), its expectations come first, so that the anchors
+  /// of what both readings have are the variant's, but for the continuations
+  /// of the node before the position, which the parser takes in the original
+  /// reading, e.g. the call 'copy (x)' of the name 'copy'.
   public func expectations(at boundary: Boundary) -> [Expectation] {
     let walked = walk(boundary) + poundExpectations(boundary)
-    return walked + variantExpectations(boundary, besides: walked)
+    let variant = variantExpectations(boundary, besides: walked)
+    guard variant.isPreferred else {
+      return walked + variant.expectations
+    }
+    func isContinuation(_ expectation: Expectation) -> Bool {
+      if case .wrap = expectation.anchor { return true }
+      return false
+    }
+    let continued = Set(walked.filter(isContinuation).flatMap(\.starters))
+    let preferred = variant.expectations.compactMap { expectation in
+      let kept = expectation.filtering { !continued.contains($0) }
+      return kept.starters.isEmpty ? nil : kept
+    }
+    let offered = Set(preferred.flatMap(\.starters))
+    return preferred
+      + walked.compactMap { expectation in
+        guard !isContinuation(expectation) else {
+          return expectation
+        }
+        let kept = expectation.filtering { !offered.contains($0) }
+        return kept.starters.isEmpty ? nil : kept
+      }
   }
 
   /// After a '#' right before the position, which the parser takes as the
@@ -300,31 +328,64 @@ private struct Slot {
   /// parser reads the source with a placeholder written at the position as
   /// if something were written there; the slot the placeholder fills is that
   /// reading. Only the starters that `expectations` doesn't have are kept, so
-  /// a variant read like the original adds nothing. Not where the parser
-  /// added a missing node at the position: it already reads the source as if
-  /// something were written there. Nor where the variant has more errors than
-  /// the original, a reading of the parser's recovery, e.g. 'async x' as a
-  /// misspelled 'await x'. The anchors are in the variant tree.
-  private func variantExpectations(_ boundary: Boundary, besides expectations: [Expectation]) -> [Expectation] {
-    guard let tree = boundary.next.root.as(SourceFileSyntax.self),
-      !expectations.contains(where: { $0.kind == .missing })
-    else {
-      return []
+  /// a variant read like the original adds nothing, unless the variant is
+  /// preferred: where it reads the token before the position as the start of
+  /// what's written, which the original reads as ending a node of its own,
+  /// e.g. 'copy |' and '&|' (see `readsTokenBeforeAsStart`). Otherwise not
+  /// where the parser added a missing node at the position: it already reads
+  /// the source as if something were written there. Nor where the variant has
+  /// more errors than the original, a reading of the parser's recovery, e.g.
+  /// 'async x' as a misspelled 'await x'. The anchors are in the variant tree.
+  private func variantExpectations(
+    _ boundary: Boundary,
+    besides expectations: [Expectation]
+  ) -> (expectations: [Expectation], isPreferred: Bool) {
+    guard let tree = boundary.next.root.as(SourceFileSyntax.self) else {
+      return ([], false)
     }
     let variant = reparse(tree, inserting: Self.variantPlaceholder, at: boundary.position, parsed: boundary.parsed)
     guard let variantBoundary = Boundary(tree: variant, offset: boundary.position),
       variantBoundary.next.text == Self.variantPlaceholder,
       errorCount(around: variantBoundary) <= errorCount(around: boundary)
     else {
-      return []
+      return ([], false)
+    }
+    // What's written there replaces the placeholder, also as an element.
+    let atPlaceholder = applyLineStart(
+      nextSlotExpectations(variantBoundary, elementAnchor: { .replace($0) }),
+      boundary: variantBoundary
+    )
+    if readsTokenBeforeAsStart(boundary, in: variantBoundary) {
+      return (atPlaceholder, true)
+    }
+    guard !expectations.contains(where: { $0.kind == .missing }) else {
+      return ([], false)
     }
     let offered = Set(expectations.flatMap(\.starters))
-    // What's written there replaces the placeholder, also as an element.
-    let atPlaceholder = nextSlotExpectations(variantBoundary, elementAnchor: { .replace($0) })
-    return applyLineStart(atPlaceholder, boundary: variantBoundary).compactMap { expectation in
+    let added = atPlaceholder.compactMap { expectation in
       let added = expectation.filtering { !offered.contains($0) }
       return added.starters.isEmpty ? nil : added
     }
+    return (added, false)
+  }
+
+  /// Whether the variant reads the token before the position as the start of
+  /// what the placeholder completes, e.g. the keyword of 'copy <#_#>' or the
+  /// '&' of '&<#_#>', where the tree reads it as ending a node of another
+  /// kind, e.g. the name 'copy', or '&' as an infix operator before a missing
+  /// operand or the expression on the next line. A word written after it is
+  /// more likely the variant's. Not 'return', which ends its statement in
+  /// both.
+  private func readsTokenBeforeAsStart(_ boundary: Boundary, in variantBoundary: Boundary) -> Bool {
+    guard let previous = boundary.previous, let parent = previous.parent,
+      parent.lastToken(viewMode: .all)?.id == previous.id,
+      let token = variantBoundary.previous, token.text == previous.text,
+      token.positionAfterSkippingLeadingTrivia == previous.positionAfterSkippingLeadingTrivia,
+      let variantParent = token.parent, variantParent.kind != parent.kind
+    else {
+      return false
+    }
+    return Syntax(variantBoundary.next).ancestorOrSelf(mapping: { $0.id == variantParent.id ? $0 : nil }) != nil
   }
 
   /// Whether the missing tokens right after the position are closing

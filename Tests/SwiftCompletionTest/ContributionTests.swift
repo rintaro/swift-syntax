@@ -94,6 +94,29 @@ final class ContributionTests: XCTestCase {
     }
   }
 
+  /// Where the variant reads the token before the position as the start of
+  /// what's written, and the tree as ending a node of another kind, the value
+  /// lookup is anchored on the variant's placeholder; the continuations of the
+  /// node before the position stay the tree's.
+  func testVariantReadingOfTokenBefore() throws {
+    func valueAnchor(_ source: String) throws -> String? {
+      try plan(source).contributions.first { $0.kind == .lookup(.valueReference) }.map { text($0.anchor.node) }
+    }
+    let placeholder = ExpectationWalker.variantPlaceholder
+    for source in [
+      "func f() {\n  copy 1️⃣\n}",
+      "func f() {\n  takesInout(&1️⃣)\n}",
+      "var x: Int {\n  _modify { yield &1️⃣ }\n}",
+      "var x: Int {\n  _modify {\n    yield &1️⃣\n    foo()\n  }\n}",
+    ] {
+      XCTAssertEqual(try valueAnchor(source), placeholder, source)
+    }
+    XCTAssertNotEqual(try valueAnchor("func f() -> Int {\n  return 1️⃣\n}"), placeholder)
+    // The call of the name 'copy' is the tree's.
+    let copy = try plan("func f() {\n  copy 1️⃣\n}")
+    XCTAssertTrue(copy.contributions.contains { if case .callPattern = $0.kind { return true } else { return false } })
+  }
+
   /// The keywords spelling a member name, e.g. 'self' and 'init', are members
   /// of the base, not keywords; 'deinit' and 'subscript' after '.' are
   /// identifiers, which the members cover.
