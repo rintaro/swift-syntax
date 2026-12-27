@@ -346,13 +346,14 @@ private struct Slot {
     let variant = reparse(tree, inserting: Self.variantPlaceholder, at: boundary.position, parsed: boundary.parsed)
     guard let variantBoundary = Boundary(tree: variant, offset: boundary.position),
       variantBoundary.next.text == Self.variantPlaceholder,
-      errorCount(around: variantBoundary) <= errorCount(around: boundary)
+      errorCount(around: variantBoundary) <= errorCount(around: boundary),
+      !readsAnglesAsOperators(boundary, in: variantBoundary)
     else {
       return ([], false)
     }
     // What's written there replaces the placeholder, also as an element.
     let atPlaceholder = applyLineStart(
-      nextSlotExpectations(variantBoundary, elementAnchor: { .replace($0) }),
+      nextSlotExpectations(variantBoundary, elementAnchor: { .replace($0) }, replacesElement: true),
       boundary: variantBoundary
     )
     if readsTokenBeforeAsStart(boundary, in: variantBoundary) {
@@ -369,13 +370,47 @@ private struct Slot {
     return (added, false)
   }
 
+  /// Whether the variant reads a '<' or '>' that the tree reads as an angle
+  /// bracket of generic arguments as an operator, e.g. 'Foo < Int > <#_#>' for
+  /// 'Foo<Int>|': it reads what's written differently, rather than what's
+  /// written at the position.
+  private func readsAnglesAsOperators(_ boundary: Boundary, in variantBoundary: Boundary) -> Bool {
+    var token = boundary.previous
+    var variantToken = variantBoundary.previous
+    // Within the statement or member of the position.
+    for _ in 0..<64 {
+      guard let current = token, let variantCurrent = variantToken,
+        current.positionAfterSkippingLeadingTrivia == variantCurrent.positionAfterSkippingLeadingTrivia
+      else {
+        return false
+      }
+      switch current.tokenKind {
+      case .leftAngle, .rightAngle:
+        switch variantCurrent.tokenKind {
+        case .binaryOperator, .prefixOperator, .postfixOperator: return true
+        default: break
+        }
+      default:
+        break
+      }
+      if current.parent?.is(CodeBlockItemSyntax.self) == true || current.parent?.is(MemberBlockItemSyntax.self) == true
+      {
+        return false
+      }
+      token = current.previousToken(viewMode: .sourceAccurate)
+      variantToken = variantCurrent.previousToken(viewMode: .sourceAccurate)
+    }
+    return false
+  }
+
   /// Whether the variant reads the token before the position as the start of
   /// what the placeholder completes, e.g. the keyword of 'copy <#_#>' or the
   /// '&' of '&<#_#>', where the tree reads it as ending a node of another
   /// kind, e.g. the name 'copy', or '&' as an infix operator before a missing
-  /// operand or the expression on the next line. A word written after it is
-  /// more likely the variant's. Not 'return', which ends its statement in
-  /// both.
+  /// operand or the expression on the next line, or the operator of a
+  /// sequence whose right operand is the placeholder, e.g. '1 + <#_#>', where
+  /// the tree reads a postfix operator, '1+'. A word written after it is more
+  /// likely the variant's. Not 'return', which ends its statement in both.
   private func readsTokenBeforeAsStart(_ boundary: Boundary, in variantBoundary: Boundary) -> Bool {
     guard let previous = boundary.previous, let parent = previous.parent,
       parent.lastToken(viewMode: .all)?.id == previous.id,
@@ -385,7 +420,20 @@ private struct Slot {
     else {
       return false
     }
-    return Syntax(variantBoundary.next).ancestorOrSelf(mapping: { $0.id == variantParent.id ? $0 : nil }) != nil
+    let placeholder = Syntax(variantBoundary.next)
+    if placeholder.ancestorOrSelf(mapping: { $0.id == variantParent.id ? $0 : nil }) != nil {
+      return true
+    }
+    // An infix operator, whose right operand, the next element of the
+    // sequence, starts with the placeholder.
+    guard variantParent.is(BinaryOperatorExprSyntax.self), let elements = variantParent.parent?.as(ExprListSyntax.self),
+      let index = elements.firstIndex(where: { $0.id == variantParent.id }),
+      elements.index(after: index) != elements.endIndex
+    else {
+      return false
+    }
+    let operand = elements[elements.index(after: index)]
+    return operand.firstToken(viewMode: .sourceAccurate)?.id == variantBoundary.next.id
   }
 
   /// Whether the missing tokens right after the position are closing
@@ -742,10 +790,14 @@ private struct Slot {
   /// in '.|x', where the text written becomes part of 'x'. What's written
   /// replaces the node in a slot that holds one node, as the C++ parser's
   /// completion token takes the identifier after it, and is inserted before
-  /// an element of a collection, or as `elementAnchor` says.
+  /// an element of a collection, or as `elementAnchor` says. Where the next
+  /// token is the variant's placeholder, `replacesElement`, what's written
+  /// replaces the element, e.g. the operand of '1 + <#_#>', whatever separates
+  /// the elements.
   private func nextSlotExpectations(
     _ boundary: Boundary,
-    elementAnchor: (Syntax) -> CompletionAnchor = { .insertBefore($0) }
+    elementAnchor: (Syntax) -> CompletionAnchor = { .insertBefore($0) },
+    replacesElement: Bool = false
   ) -> [Expectation] {
     let next = boundary.next
     guard next.tokenKind != .endOfFile, next.positionAfterSkippingLeadingTrivia >= boundary.position else {
@@ -761,6 +813,11 @@ private struct Slot {
     guard let parent = node.parent, let kind = kind(of: parent) else {
       return []
     }
+    // Not unexpected nodes, which nothing is written into, e.g. the variant's
+    // placeholder in syntax the parser doesn't take.
+    guard parent.kind != .unexpectedNodes else {
+      return []
+    }
     // The context of the slot, which the node filling it is in.
     let context = self.context(of: node)
     if grammar.isCollection(kind) {
@@ -771,7 +828,7 @@ private struct Slot {
       let isSeparatedBefore =
         boundary.hasNewlineBefore || boundary.previous == nil
         || [.leftBrace, .semicolon].contains(boundary.previous!.tokenKind)
-      guard grammar.isNewlineSeparated(kind), hasNewlineAfter, isSeparatedBefore else {
+      guard replacesElement || (grammar.isNewlineSeparated(kind) && hasNewlineAfter && isSeparatedBefore) else {
         return []
       }
       let position: ElementPosition = parent.children(viewMode: .sourceAccurate).first?.id == node.id ? .first : .later

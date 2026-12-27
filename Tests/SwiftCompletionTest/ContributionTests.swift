@@ -112,6 +112,13 @@ final class ContributionTests: XCTestCase {
       XCTAssertEqual(try valueAnchor(source), placeholder, source)
     }
     XCTAssertNotEqual(try valueAnchor("func f() -> Int {\n  return 1️⃣\n}"), placeholder)
+    // An operator before the position, which the tree reads as a postfix
+    // operator and the variant as an infix one, whose right operand the
+    // placeholder is; not generic arguments, which the variant would read as
+    // comparisons.
+    XCTAssertEqual(try valueAnchor("func f() {\n  _ = 1+1️⃣\n}"), placeholder)
+    XCTAssertEqual(try valueAnchor("func f() {\n  for i in 1...1️⃣\n}"), placeholder)
+    XCTAssertNotEqual(try valueAnchor("func f() {\n  _ = Foo<Int>1️⃣\n}"), placeholder)
     // The call of the name 'copy' is the tree's.
     let copy = try plan("func f() {\n  copy 1️⃣\n}")
     XCTAssertTrue(copy.contributions.contains { if case .callPattern = $0.kind { return true } else { return false } })
