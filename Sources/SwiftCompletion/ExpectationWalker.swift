@@ -438,19 +438,32 @@ private struct Slot {
     return operand.firstToken(viewMode: .sourceAccurate)?.id == variantBoundary.next.id
   }
 
-  /// Whether the token after the position, on a later line, is of another
-  /// kind in the variant, e.g. 'case' of '.|' followed by 'case false:',
-  /// which the tree reads as the member name '.case', an identifier, and the
-  /// variant as the keyword of the next case label. Written at the end of a
-  /// line, what's written ends there.
+  /// Whether the variant reads the token after the position otherwise: as
+  /// part of a node of another kind outside the expression of the
+  /// placeholder, e.g. the '{' of 'for x in 1 ... | {}',
+  /// which the tree reads as a closure, the right operand, and the variant
+  /// as the loop's body, or, on a later line, as a token of another kind,
+  /// e.g. 'case' of '.|' followed by 'case false:', which the tree reads as
+  /// the member name '.case', an identifier, and the variant as the keyword
+  /// of the next case label. Written there, what's written ends before it.
   private func readsTokenAfterAsAnotherKind(_ boundary: Boundary, in variantBoundary: Boundary) -> Bool {
     let next = boundary.next
-    guard boundary.position <= next.position, next.leadingTrivia.contains(where: \.isNewline),
+    guard boundary.position <= next.position,
       let variantNext = variantBoundary.next.nextToken(viewMode: .sourceAccurate), variantNext.text == next.text
     else {
       return false
     }
-    return variantNext.tokenKind != next.tokenKind
+    // Outside the expression that the placeholder is in, not e.g. the '(' of
+    // '<#_#>(x)', a call of what's written.
+    var expression = Syntax(variantBoundary.next)
+    while let parent = expression.parent, parent.is(ExprSyntax.self) || parent.is(ExprListSyntax.self) {
+      expression = parent
+    }
+    let isOutside = !(expression.position <= variantNext.position && variantNext.position < expression.endPosition)
+    if isOutside, let parent = next.parent, let variantParent = variantNext.parent, parent.kind != variantParent.kind {
+      return true
+    }
+    return next.leadingTrivia.contains(where: \.isNewline) && variantNext.tokenKind != next.tokenKind
   }
 
   /// Whether the missing tokens right after the position are closing

@@ -124,10 +124,11 @@ final class ContributionTests: XCTestCase {
     XCTAssertTrue(copy.contributions.contains { if case .callPattern = $0.kind { return true } else { return false } })
   }
 
-  /// At the end of a line before a token that the tree reads as another kind,
-  /// e.g. the keyword 'case' as the member name of '.case', the implicit
-  /// members are the variant's, which reads the keyword as the start of the
-  /// next case label; before a name on a later line, the tree's.
+  /// Before a token that the variant reads otherwise, the contributions are
+  /// the variant's: at the end of a line before a token that the tree reads
+  /// as another kind, e.g. the keyword 'case' as the member name of '.case',
+  /// which the variant reads as the start of the next case label, and before
+  /// a '{' that the tree reads as a closure and the variant as a body.
   func testVariantReadingOfTokenAfter() throws {
     func implicitMembersAnchor(_ source: String) throws -> String? {
       try plan(source).contributions.first { $0.kind == .implicitMembers }.map { text($0.anchor.node) }
@@ -138,6 +139,15 @@ final class ContributionTests: XCTestCase {
       placeholder
     )
     XCTAssertEqual(try implicitMembersAnchor("let v: E = .1️⃣\nfoo()"), "foo")
+    // Before a '{' that the tree reads as a closure, an operand or the
+    // condition, and the variant as the loop's body; not before a '(' that
+    // the variant reads as a call of what's written.
+    func valueAnchor(_ source: String) throws -> String? {
+      try plan(source).contributions.first { $0.kind == .lookup(.valueReference) }.map { text($0.anchor.node) }
+    }
+    XCTAssertEqual(try valueAnchor("for i in 1 ... 1️⃣ {\n}"), placeholder)
+    XCTAssertEqual(try valueAnchor("for x in xs where 1️⃣ {\n}"), placeholder)
+    XCTAssertEqual(try valueAnchor("let v = 1️⃣(x)"), "(x)")
   }
 
   /// Before a name on the line of the position, a word written there merges
