@@ -124,6 +124,22 @@ final class ContributionTests: XCTestCase {
     XCTAssertTrue(copy.contributions.contains { if case .callPattern = $0.kind { return true } else { return false } })
   }
 
+  /// At the end of a line before a token that the tree reads as another kind,
+  /// e.g. the keyword 'case' as the member name of '.case', the implicit
+  /// members are the variant's, which reads the keyword as the start of the
+  /// next case label; before a name on a later line, the tree's.
+  func testVariantReadingOfTokenAfter() throws {
+    func implicitMembersAnchor(_ source: String) throws -> String? {
+      try plan(source).contributions.first { $0.kind == .implicitMembers }.map { text($0.anchor.node) }
+    }
+    let placeholder = ExpectationWalker.variantPlaceholder
+    XCTAssertEqual(
+      try implicitMembersAnchor("switch x {\ncase true:\n  .1️⃣\ncase false:\n  .b\n}"),
+      placeholder
+    )
+    XCTAssertEqual(try implicitMembersAnchor("let v: E = .1️⃣\nfoo()"), "foo")
+  }
+
   /// Before a name on the line of the position, a word written there merges
   /// with the name, so the value lookup replaces the name, not the expression
   /// it starts; across a newline, and before a key path component, it

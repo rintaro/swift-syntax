@@ -356,7 +356,9 @@ private struct Slot {
       nextSlotExpectations(variantBoundary, elementAnchor: { .replace($0) }, replacesElement: true),
       boundary: variantBoundary
     )
-    if readsTokenBeforeAsStart(boundary, in: variantBoundary) {
+    if readsTokenBeforeAsStart(boundary, in: variantBoundary)
+      || readsTokenAfterAsAnotherKind(boundary, in: variantBoundary)
+    {
       return (atPlaceholder, true)
     }
     guard !expectations.contains(where: { $0.kind == .missing }) else {
@@ -434,6 +436,21 @@ private struct Slot {
     }
     let operand = elements[elements.index(after: index)]
     return operand.firstToken(viewMode: .sourceAccurate)?.id == variantBoundary.next.id
+  }
+
+  /// Whether the token after the position, on a later line, is of another
+  /// kind in the variant, e.g. 'case' of '.|' followed by 'case false:',
+  /// which the tree reads as the member name '.case', an identifier, and the
+  /// variant as the keyword of the next case label. Written at the end of a
+  /// line, what's written ends there.
+  private func readsTokenAfterAsAnotherKind(_ boundary: Boundary, in variantBoundary: Boundary) -> Bool {
+    let next = boundary.next
+    guard boundary.position <= next.position, next.leadingTrivia.contains(where: \.isNewline),
+      let variantNext = variantBoundary.next.nextToken(viewMode: .sourceAccurate), variantNext.text == next.text
+    else {
+      return false
+    }
+    return variantNext.tokenKind != next.tokenKind
   }
 
   /// Whether the missing tokens right after the position are closing
