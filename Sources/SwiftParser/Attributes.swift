@@ -1147,7 +1147,15 @@ extension Parser.Lookahead {
         return true
       }
       var lookahead = self.lookahead()
-      lookahead.skipSingle()
+      lookahead.consumeAnyToken()
+      while !lookahead.at(.endOfFile, .rightParen, .rightBrace) && !lookahead.at(.rightSquare) {
+        lookahead.skipSingle()
+      }
+      // A '(' right after the name that isn't closed starts arguments being
+      // written, e.g. '@Wrapper(arg:' before a declaration.
+      if lookahead.consume(if: .rightParen) == nil && !lastTokenHadSpace && currentToken.leadingTriviaByteLength == 0 {
+        return true
+      }
 
       // If we have any keyword, identifier, or token that follows a function
       // type's parameter list, this is a parameter list and not an attribute.

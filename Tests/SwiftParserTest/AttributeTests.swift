@@ -182,6 +182,60 @@ final class AttributeTests: ParserTestCase {
     )
   }
 
+  func testUnclosedCustomAttributeArguments() {
+    // A '(' right after the name that isn't closed starts the arguments of
+    // the attribute, followed by the declaration it's attached to.
+    assertParse(
+      """
+      struct S {
+        @Wrapperℹ️(arg:1️⃣
+        var x: Int = 1
+      }
+      """,
+      substructure: VariableDeclSyntax(
+        attributes: [
+          .attribute(
+            AttributeSyntax(
+              attributeName: TypeSyntax(IdentifierTypeSyntax(name: .identifier("Wrapper"))),
+              leftParen: .leftParenToken(),
+              arguments: .argumentList([
+                LabeledExprSyntax(
+                  label: .identifier("arg"),
+                  colon: .colonToken(),
+                  expression: MissingExprSyntax(placeholder: .identifier("<#expression#>", presence: .missing))
+                )
+              ]),
+              rightParen: .rightParenToken(presence: .missing)
+            )
+          )
+        ],
+        bindingSpecifier: .keyword(.var),
+        bindings: [
+          PatternBindingSyntax(
+            pattern: IdentifierPatternSyntax(identifier: .identifier("x")),
+            typeAnnotation: TypeAnnotationSyntax(type: IdentifierTypeSyntax(name: .identifier("Int"))),
+            initializer: InitializerClauseSyntax(value: IntegerLiteralExprSyntax(literal: .integerLiteral("1")))
+          )
+        ]
+      ),
+      diagnostics: [
+        DiagnosticSpec(message: "expected value in attribute", fixIts: ["insert value"]),
+        DiagnosticSpec(
+          message: "expected ')' to end attribute",
+          notes: [NoteSpec(message: "to match this opening '('")],
+          fixIts: ["insert ')'"]
+        ),
+      ],
+      fixedSource: """
+        struct S {
+          @Wrapper(arg: <#expression#>)
+          var x: Int = 1
+        }
+        """,
+      swiftVersion: .v5
+    )
+  }
+
   func testMissingGenericTypeToAttribute() {
     assertParse(
       """
